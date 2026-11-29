@@ -8,6 +8,7 @@
 | A04 | H04 | Verify OX lifecycle, OAuth/MFA/PKCE and endpoint contracts; implement adapter | Pending authorized deployment |
 | A05 | H05 | Build desktop UI, fix CI, implement mobile UI | In progress |
 | A07 | H09 | Atomic account-scoped page and checkpoint commit; cursor validation and failure tests | Source committed; tests unverified |
+| A08 | H10 | Inert text preview policy, conservative filenames, isolated cache and exclusive export | Policy source committed; tests unverified; cache/export pending |
 | A06 | H07 | Threat model, security enforcement, profiling, CI evidence and packaging | Pending |
 
 Update both plans on every feature or requirement change. Never claim test execution without evidence. No live mailbox access without authorization. GoDaddy optional; no legacy protocol fallback.
