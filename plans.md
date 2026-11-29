@@ -11,6 +11,7 @@ Living plan; update with every scope or status change. No completion dates promi
 | H05 | AI | Native desktop/mobile UI | H01 | Desktop demo source only |
 | H06 | Human | Samsung ARM64 and iOS real-device verification | H02,H04,H05 | Pending |
 | H07 | AI + human | Security, stability, performance and release review | H02,H04,H06 | Pending |
+| H09 | AI | Transactional incremental synchronization | H02,H04 | Contract source committed; backend and tests pending |
 | H08 | Human | License decision | — | Pending |
 
 See ai-plans.md for execution details. Status is evidence-based; no production release yet.
