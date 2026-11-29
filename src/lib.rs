@@ -2,6 +2,7 @@
 //! Provider-independent core. No live provider or durable storage is implemented yet.
 
 pub mod lock;
+pub mod outbox;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryState {
