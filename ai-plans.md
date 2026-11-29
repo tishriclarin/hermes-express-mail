@@ -1,0 +1,12 @@
+# AI execution plan
+
+| ID | Parent | Deliverable | Status |
+|---|---|---|---|
+| A01 | H01 | Delivery state machine and mock tests | Source committed; tests unverified |
+| A02 | H01 | Compare-and-exchange dispatch contract and failure tests | Source implemented; tests unverified |
+| A03 | H02 | Encrypted transactional database, immutable account-scoped payload binding, exclusive recovery and fault injection | Pending |
+| A04 | H04 | Verify OX lifecycle, OAuth/MFA/PKCE and endpoint contracts; implement adapter | Pending authorized deployment |
+| A05 | H05 | Build desktop UI, fix CI, implement mobile UI | In progress |
+| A06 | H07 | Threat model, security enforcement, profiling, CI evidence and packaging | Pending |
+
+Update both plans on every feature or requirement change. Never claim test execution without evidence. No live mailbox access without authorization. GoDaddy optional; no legacy protocol fallback.
