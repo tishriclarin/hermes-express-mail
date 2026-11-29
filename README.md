@@ -39,6 +39,16 @@ cargo test --all-targets
 
 See [architecture and release gates](docs/architecture.md) and [CI results](https://github.com/tishriclarin/hermes-express-mail/actions) for further details.
 
+## Desktop UI demo
+
+Run the separate Rust/egui desktop application with:
+
+```sh
+cargo run --manifest-path ui/Cargo.toml
+```
+
+The UI supports sample inbox navigation, search, reading, composing, draft and outbox queues, archive/trash, themes and a simulated lock. It is intentionally offline, in-memory and not suitable for real email or credentials. Desktop compilation is checked separately by [Desktop UI CI](https://github.com/tishriclarin/hermes-express-mail/actions/workflows/desktop-ui.yml). Mobile UI and real security integration remain pending.
+
 ## Branding
 
 - [Vector application logo](assets/logo.svg)
