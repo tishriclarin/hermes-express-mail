@@ -1,0 +1,16 @@
+# Hermes master plan
+
+Living plan; update with every scope or status change. No completion dates promised until dependencies are verified.
+
+| ID | Owner | Task | Depends on | Status |
+|---|---|---|---|---|
+| H01 | AI | Rust core and transactional outbox | — | In progress; store contract only |
+| H02 | AI | Encrypted storage and OS token integration | H01 | Pending |
+| H03 | Human | Authorize OX test deployment and confirm MFA policy | — | Pending |
+| H04 | AI | Versioned OX adapter and contract tests | H03 | Pending |
+| H05 | AI | Native desktop/mobile UI | H01 | Desktop demo source only |
+| H06 | Human | Samsung ARM64 and iOS real-device verification | H02,H04,H05 | Pending |
+| H07 | AI + human | Security, stability, performance and release review | H02,H04,H06 | Pending |
+| H08 | Human | License decision | — | Pending |
+
+See ai-plans.md for execution details. Status is evidence-based; no production release yet.
