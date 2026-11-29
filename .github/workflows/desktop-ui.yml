@@ -1,0 +1,20 @@
+name: Desktop UI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable check --manifest-path ui/Cargo.toml
+      - run: cargo +stable build --manifest-path ui/Cargo.toml
