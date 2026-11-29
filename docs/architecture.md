@@ -2,7 +2,7 @@
 
 **Security Is Mandatory. Speed, Always.**
 
-Security > reliability > performance. Rust-first native productivity client; exempt from Axion CLI. No intermediary mail processing, legacy client authentication or paid Titan dependency. Direct provider HTTPS/TLS JSON API with official MFA and delegated tokens; do not substitute Microsoft Graph without approval. GoDaddy mailbox API availability remains unverified. Mock providers are test-only.
+Security > reliability > performance. Rust-first native productivity client; exempt from Axion CLI. No intermediary mail processing, legacy client authentication or paid Titan dependency. Direct provider HTTPS/TLS JSON API with official MFA and delegated tokens; do not substitute Microsoft Graph without approval. Open-Xchange HTTP API is the initial provider-neutral reference. GoDaddy is one optional deployment target; live compatibility is unverified. See [OX compatibility](open-xchange.md). Mock providers are test-only.
 
 ## Required controls
 
