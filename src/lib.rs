@@ -4,6 +4,8 @@
 pub mod attachment;
 pub mod audit;
 pub mod lock;
+#[cfg(any(test, feature = "mock-provider"))]
+pub mod mock;
 pub mod outbox;
 pub mod sync;
 
