@@ -3,6 +3,7 @@
 
 pub mod lock;
 pub mod outbox;
+pub mod sync;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeliveryState {
