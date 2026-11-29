@@ -1,0 +1,80 @@
+//! Policy only: trusted platform adapters must verify authentication and permits.
+//! No cryptographic verification or OS authentication is implemented here.
+
+#[derive(Debug, Default)]
+pub struct LockPolicy {
+    local_verified: bool,
+    remote_until: Option<u64>,
+}
+
+impl LockPolicy {
+    pub fn lock(&mut self) {
+        self.local_verified = false;
+        self.remote_until = None;
+    }
+
+    /// Called only after independent platform authentication succeeds.
+    pub fn local_verified(&mut self) {
+        self.local_verified = true;
+    }
+
+    /// Called only after validating a remote permit for this device/session.
+    pub fn remote_permit(&mut self, now: u64, until: u64) -> bool {
+        self.remote_until = None;
+        if until <= now || until - now > 3600 {
+            return false;
+        }
+        self.remote_until = Some(until);
+        true
+    }
+
+    pub fn remote_deny(&mut self) {
+        self.lock();
+    }
+
+    /// Caller supplies a trusted monotonic clock in seconds.
+    pub fn access_allowed(&mut self, now: u64) -> bool {
+        if self.remote_until.is_some_and(|until| now >= until) {
+            self.lock();
+        }
+        self.local_verified && self.remote_until.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_denies_and_remote_cannot_bypass_local() {
+        let mut policy = LockPolicy::default();
+        assert!(!policy.access_allowed(10));
+        assert!(policy.remote_permit(10, 20));
+        assert!(!policy.access_allowed(10));
+        policy.local_verified();
+        assert!(policy.access_allowed(10));
+        assert!(!policy.access_allowed(20));
+        assert!(policy.remote_permit(20, 30));
+        assert!(!policy.access_allowed(20));
+    }
+
+    #[test]
+    fn local_alone_and_invalid_permits_deny() {
+        let mut policy = LockPolicy::default();
+        policy.local_verified();
+        assert!(!policy.access_allowed(10));
+        assert!(!policy.remote_permit(10, 10));
+        assert!(!policy.remote_permit(10, 3611));
+        assert!(!policy.access_allowed(10));
+    }
+
+    #[test]
+    fn denial_clears_both_factors() {
+        let mut policy = LockPolicy::default();
+        policy.local_verified();
+        assert!(policy.remote_permit(10, 20));
+        policy.remote_deny();
+        assert!(policy.remote_permit(11, 20));
+        assert!(!policy.access_allowed(11));
+    }
+}
