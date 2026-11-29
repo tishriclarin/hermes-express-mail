@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Provider-independent core. No live provider or durable storage is implemented yet.
 
+pub mod attachment;
 pub mod audit;
 pub mod lock;
 pub mod outbox;
