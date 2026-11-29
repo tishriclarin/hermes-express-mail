@@ -25,7 +25,7 @@ A security-first native email client developed by VSS-IT (Visual Security System
 
 ## Current status
 
-Early development; not production-ready. The Rust core models outgoing delivery states and uncertain submission recovery. Direct GoDaddy mailbox API support is not verified. No live mailbox access, production encryption or native platform release is claimed.
+Early development; not production-ready. The Rust core models outgoing delivery states and uncertain submission recovery. Open-Xchange HTTP API is the initial provider-neutral reference; no live OX deployment (including GoDaddy) is verified yet. See [OX compatibility](docs/open-xchange.md). No live mailbox access, production encryption or native platform release is claimed.
 
 ## Build and test
 
