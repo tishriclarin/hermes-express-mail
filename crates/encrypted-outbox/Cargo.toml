@@ -1,0 +1,10 @@
+[package]
+name = "hermes-encrypted-outbox"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+hermes-mail-core = { path = "../.." }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
+fs2 = "0.4"
