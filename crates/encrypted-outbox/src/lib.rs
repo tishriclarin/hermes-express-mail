@@ -1,0 +1,70 @@
+//! Candidate SQLCipher adapter. Requires an app-private directory and a key
+//! obtained from OS secure storage. Not yet wired into production dispatch.
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use std::{fs::{File, OpenOptions}, path::Path};
+use fs2::FileExt;
+use hermes_mail_core::{DeliveryState, outbox::FencedOutboxStore};
+#[path = "../../../storage/outbox-queries.rs"]
+mod queries;
+
+#[derive(Debug)]
+pub enum Error { Io, Database, Encryption, Invalid }
+impl From<rusqlite::Error> for Error { fn from(_: rusqlite::Error) -> Self { Self::Database } }
+impl From<std::io::Error> for Error { fn from(_: std::io::Error) -> Self { Self::Io } }
+
+pub struct Store { db: Connection, _owner: File }
+impl Store {
+    /// All cooperating processes must use the same private directory and lock
+    /// inode. Never unlink the lock file. No network filesystem support.
+    pub fn open(dir: &Path, key: &[u8;32]) -> Result<Self, Error> {
+        if key.iter().all(|b| *b == 0) { return Err(Error::Invalid); }
+        let owner = OpenOptions::new().read(true).write(true).create(true)
+            .truncate(false).open(dir.join("outbox.lock"))?;
+        FileExt::try_lock_exclusive(&owner)?;
+        let mut db = Connection::open(dir.join("outbox.db"))?;
+        let version: String = db.query_row("PRAGMA cipher_version", [], |r| r.get(0))
+            .map_err(|_| Error::Encryption)?;
+        if version.is_empty() { return Err(Error::Encryption); }
+        db.pragma_update(None, "key", key.as_slice())?;
+        db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_,i64>(0))
+            .map_err(|_| Error::Encryption)?;
+        db.pragma_update(None, "synchronous", "FULL")?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        match version {
+            0 => { tx.execute_batch(include_str!("../../../storage/outbox-v1.sql"))?;
+                   tx.pragma_update(None, "user_version", 1)?; }
+            1 => {},
+            _ => return Err(Error::Invalid),
+        }
+        tx.commit()?;
+        Ok(Self { db, _owner: owner })
+    }
+    pub fn enqueue(&mut self, account: &str, key: &str, payload: &[u8]) -> Result<(), Error> {
+        self.db.execute("INSERT INTO outbox_v1(account,message_key,payload) VALUES (?1,?2,?3)", params![account,key,payload])?;
+        Ok(())
+    }
+    pub fn recover(&mut self, account: &str) -> Result<usize, Error> {
+        Ok(self.db.execute(queries::RECOVER, [account])?)
+    }
+}
+impl FencedOutboxStore for Store {
+    type Error = Error;
+    type Message = Vec<u8>;
+    fn claim_fenced(&mut self, account: &str, key: &str) -> Result<Option<(u64,Vec<u8>)>, Error> {
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(i64,Vec<u8>)> = tx.query_row(queries::CLAIM, params![account,key],
+            |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+        tx.commit()?;
+        Ok(row.map(|(g,p)| (g as u64,p)))
+    }
+    fn finish_fenced(&mut self, account: &str, key: &str, generation: u64, next: DeliveryState) -> Result<bool, Error> {
+        let state = match next {
+            DeliveryState::Queued => "queued", DeliveryState::Accepted => "accepted",
+            DeliveryState::Uncertain => "uncertain", DeliveryState::Rejected => "rejected",
+            DeliveryState::Submitting => return Err(Error::Invalid),
+        };
+        let generation = i64::try_from(generation).map_err(|_| Error::Invalid)?;
+        Ok(self.db.execute(queries::FINISH, params![state,account,key,generation])? == 1)
+    }
+}
