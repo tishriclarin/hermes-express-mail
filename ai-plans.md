@@ -12,3 +12,5 @@
 | A06 | H07 | Threat model, security enforcement, profiling, CI evidence and packaging | Pending |
 
 Update both plans on every feature or requirement change. Never claim test execution without evidence. No live mailbox access without authorization. GoDaddy optional; no legacy protocol fallback.
+
+2026-11-30 — H01/A03: four file-backed SQLite 3.46.1 transaction tests passed locally (competing claims, rollback, stale completion, reopen persistence). Synthetic plaintext test only; encrypted Rust adapter and exclusive worker ownership remain pending.
