@@ -18,3 +18,5 @@ Update both plans on every feature or requirement change. Never claim test execu
 2026-11-30 — H02/A03: SQLCipher adapter and filesystem lock source committed. Three acceptance tests and desktop CI workflow added; execution unverified. Production dispatch, OS key storage, independent-process lock testing and mobile verification remain pending.
 
 2026-12-01 — H02/A03: raw SQLCipher key encoding corrected and temporary key buffer zeroization added. Independent OS-process lock contention/release regression committed (adafda5); runtime results not yet verified. Production integration and OS secure storage remain pending.
+
+2026-12-01 — H02/A03: startup-only recovery and regression committed; storage path preflight rejects symlinks and nonregular files (5f49158), with Unix regression source. Runtime verification pending. Preflight is not race-safe and does not establish OS-private directory permissions; platform-specific enforcement remains a release blocker.
