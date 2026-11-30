@@ -20,3 +20,8 @@ WHEN NOT (
  OR (OLD.state='uncertain' AND NEW.state IN ('queued','accepted') AND NEW.generation=OLD.generation)
 )
 BEGIN SELECT RAISE(ABORT,'invalid outbox transition'); END;
+CREATE TRIGGER outbox_insert_guard BEFORE INSERT ON outbox_v1
+WHEN NEW.state!='queued' OR NEW.generation!=0 OR EXISTS (
+ SELECT 1 FROM outbox_v1 WHERE account=NEW.account AND message_key=NEW.message_key
+)
+BEGIN SELECT RAISE(ABORT,'invalid initial state or duplicate identity'); END;
