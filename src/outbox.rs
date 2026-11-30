@@ -222,3 +222,128 @@ mod tests {
         assert_eq!(provider.0, 1);
     }
 }
+
+/// Account-bound submission contract for the next durable storage backend.
+/// The store must atomically claim and return the immutable queued payload.
+/// No caller-supplied message may replace that payload at dispatch time.
+pub trait BoundOutboxStore {
+    type Error;
+    type Message;
+    fn claim(
+        &mut self,
+        account: &str,
+        key: &str,
+    ) -> Result<Option<Self::Message>, Self::Error>;
+    fn finish(
+        &mut self,
+        account: &str,
+        key: &str,
+        next: DeliveryState,
+    ) -> Result<bool, Self::Error>;
+}
+
+/// The provider must be bound to the authenticated account for its lifetime.
+pub trait AccountProvider: MailProvider {
+    fn account(&self) -> &str;
+}
+
+/// Reject mismatched accounts before claiming or submitting any payload.
+/// Storage implementations still need durable exclusive worker fencing.
+pub fn dispatch_bound<S, P>(
+    store: &mut S,
+    provider: &mut P,
+    account: &str,
+    key: &str,
+) -> Result<DeliveryState, DispatchError<S::Error>>
+where
+    S: BoundOutboxStore,
+    P: AccountProvider<Message = S::Message>,
+{
+    if account.is_empty() || key.is_empty() || provider.account() != account {
+        return Err(DispatchError::Conflict);
+    }
+    let message = store
+        .claim(account, key)
+        .map_err(DispatchError::Store)?
+        .ok_or(DispatchError::Conflict)?;
+    let next = match provider.submit(&message) {
+        SubmissionOutcome::Accepted => DeliveryState::Accepted,
+        SubmissionOutcome::DefinitelyNotSubmitted => DeliveryState::Queued,
+        SubmissionOutcome::Ambiguous => DeliveryState::Uncertain,
+        SubmissionOutcome::Rejected => DeliveryState::Rejected,
+    };
+    if !store
+        .finish(account, key, next)
+        .map_err(DispatchError::Store)?
+    {
+        return Err(DispatchError::Conflict);
+    }
+    Ok(next)
+}
+
+#[cfg(test)]
+mod bound_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Store {
+        claims: usize,
+        finished: bool,
+    }
+
+    impl BoundOutboxStore for Store {
+        type Error = ();
+        type Message = u8;
+
+        fn claim(&mut self, account: &str, key: &str) -> Result<Option<u8>, ()> {
+            self.claims += 1;
+            Ok((account == "a" && key == "m").then_some(42))
+        }
+
+        fn finish(&mut self, account: &str, key: &str, next: DeliveryState) -> Result<bool, ()> {
+            self.finished = account == "a" && key == "m" && next == DeliveryState::Accepted;
+            Ok(self.finished)
+        }
+    }
+
+    struct Provider(Option<u8>);
+
+    impl MailProvider for Provider {
+        type Message = u8;
+
+        fn submit(&mut self, message: &u8) -> SubmissionOutcome {
+            self.0 = Some(*message);
+            SubmissionOutcome::Accepted
+        }
+    }
+
+    impl AccountProvider for Provider {
+        fn account(&self) -> &str {
+            "a"
+        }
+    }
+
+    #[test]
+    fn mismatched_account_never_claims_or_sends() {
+        let mut store = Store::default();
+        let mut provider = Provider(None);
+        assert_eq!(
+            dispatch_bound(&mut store, &mut provider, "b", "m"),
+            Err(DispatchError::Conflict)
+        );
+        assert_eq!(store.claims, 0);
+        assert_eq!(provider.0, None);
+    }
+
+    #[test]
+    fn submission_uses_claimed_payload() {
+        let mut store = Store::default();
+        let mut provider = Provider(None);
+        assert_eq!(
+            dispatch_bound(&mut store, &mut provider, "a", "m"),
+            Ok(DeliveryState::Accepted)
+        );
+        assert_eq!(provider.0, Some(42));
+        assert!(store.finished);
+    }
+}
