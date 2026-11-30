@@ -27,13 +27,14 @@ impl Store {
         if version.is_empty() { return Err(Error::Encryption); }
         // SQLCipher expects a quoted raw-key literal, not a SQLite BLOB.
         use std::fmt::Write;
-        let mut raw_key = String::with_capacity(67);
+        let mut raw_key = zeroize::Zeroizing::new(String::with_capacity(67));
         raw_key.push_str("x'");
         for byte in key {
             write!(&mut raw_key, "{byte:02x}").map_err(|_| Error::Invalid)?;
         }
         raw_key.push('\'');
         db.pragma_update(None, "key", raw_key.as_str())?;
+        drop(raw_key);
         db.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_,i64>(0))
             .map_err(|_| Error::Encryption)?;
         db.pragma_update(None, "synchronous", "FULL")?;
