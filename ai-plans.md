@@ -3,7 +3,7 @@
 | ID | Parent | Deliverable | Status |
 |---|---|---|---|
 | A01 | H01 | Delivery state machine and mock tests | Source committed; tests unverified |
-| A02 | H01 | Compare-and-exchange dispatch contract and failure tests | Source implemented; tests unverified |
+| A02 | H01 | Compare-and-exchange dispatch contract, interrupted recovery helper and failure tests | Source implemented; tests unverified |
 | A03 | H02 | Encrypted transactional database, immutable account-scoped payload binding, exclusive recovery and fault injection | Pending |
 | A04 | H04 | Verify OX lifecycle, OAuth/MFA/PKCE and endpoint contracts; implement adapter | Pending authorized deployment |
 | A05 | H05 | Build desktop UI, fix CI, implement mobile UI | In progress |
