@@ -16,3 +16,5 @@ Update both plans on every feature or requirement change. Never claim test execu
 2026-11-30 — H01/A03: four file-backed SQLite 3.46.1 transaction tests passed locally (competing claims, rollback, stale completion, reopen persistence). Synthetic plaintext test only; encrypted Rust adapter and exclusive worker ownership remain pending.
 
 2026-11-30 — H02/A03: SQLCipher adapter and filesystem lock source committed. Three acceptance tests and desktop CI workflow added; execution unverified. Production dispatch, OS key storage, independent-process lock testing and mobile verification remain pending.
+
+2026-12-01 — H02/A03: raw SQLCipher key encoding corrected and temporary key buffer zeroization added. Independent OS-process lock contention/release regression committed (adafda5); runtime results not yet verified. Production integration and OS secure storage remain pending.
