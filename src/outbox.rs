@@ -53,6 +53,12 @@ pub fn dispatch<S: OutboxStore, P: MailProvider>(
     Ok(next)
 }
 
+/// Recover only while all dispatch workers are stopped and exclusively fenced.
+/// Implementations must durably persist the transition before returning true.
+pub fn recover_interrupted<S: OutboxStore>(store: &mut S, key: &str) -> Result<bool, S::Error> {
+    store.compare_exchange(key, DeliveryState::Submitting, DeliveryState::Uncertain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +96,37 @@ mod tests {
             SubmissionOutcome::Accepted
         }
     }
+    #[test]
+    fn recovery_is_idempotent_and_blocks_dispatch() {
+        let mut store = Store {
+            state: DeliveryState::Submitting,
+            fail_at: 0,
+            calls: 0,
+        };
+        assert_eq!(recover_interrupted(&mut store, "sample"), Ok(true));
+        assert_eq!(recover_interrupted(&mut store, "sample"), Ok(false));
+        let mut provider = Provider::default();
+        assert_eq!(
+            dispatch(&mut store, &mut provider, "sample", &()),
+            Err(DispatchError::Conflict)
+        );
+        assert_eq!(provider.0, 0);
+    }
+
+    #[test]
+    fn recovery_failure_does_not_allow_dispatch() {
+        let mut store = Store {
+            state: DeliveryState::Submitting,
+            fail_at: 1,
+            calls: 0,
+        };
+        assert_eq!(recover_interrupted(&mut store, "sample"), Err(()));
+        assert_eq!(store.state, DeliveryState::Submitting);
+        let mut provider = Provider::default();
+        assert!(dispatch(&mut store, &mut provider, "sample", &()).is_err());
+        assert_eq!(provider.0, 0);
+    }
+
     #[test]
     fn failed_claim_never_sends() {
         let mut store = Store {
