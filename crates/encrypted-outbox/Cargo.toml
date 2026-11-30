@@ -8,3 +8,5 @@ publish = false
 hermes-mail-core = { path = "../.." }
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 fs2 = "0.4"
+
+zeroize = "1.8"
