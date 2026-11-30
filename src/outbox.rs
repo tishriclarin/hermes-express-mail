@@ -59,6 +59,43 @@ pub fn recover_interrupted<S: OutboxStore>(store: &mut S, key: &str) -> Result<b
     store.compare_exchange(key, DeliveryState::Submitting, DeliveryState::Uncertain)
 }
 
+/// Process-local coordinator: dispatch and recovery share one exclusive mutex.
+/// A poisoned mutex fails closed. Cross-process fencing and durable storage
+/// remain requirements of the production backend.
+pub struct OutboxCoordinator<S> {
+    store: std::sync::Mutex<S>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CoordinatorError<E> {
+    Poisoned,
+    Dispatch(DispatchError<E>),
+    Store(E),
+}
+
+impl<S: OutboxStore> OutboxCoordinator<S> {
+    pub fn new(store: S) -> Self {
+        Self {
+            store: std::sync::Mutex::new(store),
+        }
+    }
+
+    pub fn dispatch<P: MailProvider>(
+        &self,
+        provider: &mut P,
+        key: &str,
+        message: &P::Message,
+    ) -> Result<DeliveryState, CoordinatorError<S::Error>> {
+        let mut store = self.store.lock().map_err(|_| CoordinatorError::Poisoned)?;
+        dispatch(&mut *store, provider, key, message).map_err(CoordinatorError::Dispatch)
+    }
+
+    pub fn recover(&self, key: &str) -> Result<bool, CoordinatorError<S::Error>> {
+        let mut store = self.store.lock().map_err(|_| CoordinatorError::Poisoned)?;
+        recover_interrupted(&mut *store, key).map_err(CoordinatorError::Store)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +133,33 @@ mod tests {
             SubmissionOutcome::Accepted
         }
     }
+    #[test]
+    fn coordinator_fails_closed_after_provider_panic() {
+        struct PanickingProvider;
+        impl MailProvider for PanickingProvider {
+            type Message = ();
+            fn submit(&mut self, _: &()) -> SubmissionOutcome {
+                panic!("simulated provider failure");
+            }
+        }
+        let coordinator = OutboxCoordinator::new(Store {
+            state: DeliveryState::Queued,
+            fail_at: 0,
+            calls: 0,
+        });
+        let result = std::panic::catch_unwind(|| {
+            let _ = coordinator.dispatch(&mut PanickingProvider, "sample", &());
+        });
+        assert!(result.is_err());
+        let mut provider = Provider::default();
+        assert_eq!(
+            coordinator.dispatch(&mut provider, "sample", &()),
+            Err(CoordinatorError::Poisoned)
+        );
+        assert_eq!(coordinator.recover("sample"), Err(CoordinatorError::Poisoned));
+        assert_eq!(provider.0, 0);
+    }
+
     #[test]
     fn recovery_is_idempotent_and_blocks_dispatch() {
         let mut store = Store {
