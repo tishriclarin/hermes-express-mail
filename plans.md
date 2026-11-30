@@ -4,7 +4,7 @@ Living plan; update with every scope or status change. No completion dates promi
 
 | ID | Owner | Task | Depends on | Status |
 |---|---|---|---|---|
-| H01 | AI | Rust core and transactional outbox | — | In progress; store contract only |
+| H01 | AI | Rust core and transactional outbox | — | In progress; store contract and per-message recovery helper committed; exclusive fencing pending |
 | H02 | AI | Encrypted storage and OS token integration | H01 | Pending |
 | H03 | Human | Authorize OX test deployment and confirm MFA policy | — | Pending |
 | H04 | AI | Versioned OX adapter and contract tests | H03 | Pending |
