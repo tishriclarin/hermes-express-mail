@@ -12,7 +12,7 @@ pub enum Error { Io, Database, Encryption, Invalid }
 impl From<rusqlite::Error> for Error { fn from(_: rusqlite::Error) -> Self { Self::Database } }
 impl From<std::io::Error> for Error { fn from(_: std::io::Error) -> Self { Self::Io } }
 
-pub struct Store { db: Connection, _owner: File }
+pub struct Store { db: Connection, _owner: File, claimed_since_open: bool }
 impl Store {
     /// All cooperating processes must use the same private directory and lock
     /// inode. Never unlink the lock file. No network filesystem support.
@@ -47,13 +47,15 @@ impl Store {
             _ => return Err(Error::Invalid),
         }
         tx.commit()?;
-        Ok(Self { db, _owner: owner })
+        Ok(Self { db, _owner: owner, claimed_since_open: false })
     }
     pub fn enqueue(&mut self, account: &str, key: &str, payload: &[u8]) -> Result<(), Error> {
         self.db.execute("INSERT INTO outbox_v1(account,message_key,payload) VALUES (?1,?2,?3)", params![account,key,payload])?;
         Ok(())
     }
     pub fn recover(&mut self, account: &str) -> Result<usize, Error> {
+        // Recovery is a startup-only operation, before any dispatch claim.
+        if self.claimed_since_open { return Err(Error::Invalid); }
         Ok(self.db.execute(queries::RECOVER, [account])?)
     }
 }
@@ -65,6 +67,7 @@ impl FencedOutboxStore for Store {
         let row: Option<(i64,Vec<u8>)> = tx.query_row(queries::CLAIM, params![account,key],
             |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
         tx.commit()?;
+        if row.is_some() { self.claimed_since_open = true; }
         Ok(row.map(|(g,p)| (g as u64,p)))
     }
     fn finish_fenced(&mut self, account: &str, key: &str, generation: u64, next: DeliveryState) -> Result<bool, Error> {
