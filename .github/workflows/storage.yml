@@ -14,3 +14,4 @@ jobs:
           python-version: '3.13'
       - run: python -c 'import sqlite3; print(sqlite3.sqlite_version)'
       - run: python tests/test_outbox_schema.py
+      - run: python tests/test_outbox_transactions.py
