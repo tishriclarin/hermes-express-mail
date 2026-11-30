@@ -4,7 +4,7 @@
 |---|---|---|---|
 | A01 | H01 | Delivery state machine and mock tests | Source committed; tests unverified |
 | A02 | H01 | Compare-and-exchange dispatch contract, interrupted recovery helper and failure tests | Source implemented; process-local mutex and panic fail-closed test added; tests unverified |
-| A03 | H02 | Encrypted transactional database, immutable account-scoped payload binding, exclusive recovery and fault injection | Pending |
+| A03 | H02 | Encrypted transactional database, immutable account-scoped payload binding, exclusive recovery and fault injection | Account-bound and generation-bound completion contracts committed; stale completion and generation exhaustion tests written, unverified; durable backend and worker fencing pending |
 | A04 | H04 | Verify OX lifecycle, OAuth/MFA/PKCE and endpoint contracts; implement adapter | Pending authorized deployment |
 | A05 | H05 | Build desktop UI, fix CI, implement mobile UI | In progress |
 | A07 | H09 | Atomic account-scoped page and checkpoint commit; cursor validation and failure tests | Source committed; tests unverified |
