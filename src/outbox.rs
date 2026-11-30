@@ -347,3 +347,136 @@ mod bound_tests {
         assert!(store.finished);
     }
 }
+
+/// A claim generation must never be reused for the same account/message pair,
+/// including after recovery. This contract prevents stale completion writes,
+/// but does not itself fence a worker from making a remote submission.
+pub trait FencedOutboxStore {
+    type Error;
+    type Message;
+    fn claim_fenced(
+        &mut self,
+        account: &str,
+        key: &str,
+    ) -> Result<Option<(u64, Self::Message)>, Self::Error>;
+    /// Atomically require Submitting and the exact claim generation.
+    fn finish_fenced(
+        &mut self,
+        account: &str,
+        key: &str,
+        generation: u64,
+        next: DeliveryState,
+    ) -> Result<bool, Self::Error>;
+}
+
+/// The backend must durably claim before returning and must prevent recovery
+/// while a worker can still submit. Never treat a timeout as proof of absence.
+pub fn dispatch_fenced<S, P>(
+    store: &mut S,
+    provider: &mut P,
+    account: &str,
+    key: &str,
+) -> Result<DeliveryState, DispatchError<S::Error>>
+where
+    S: FencedOutboxStore,
+    P: AccountProvider<Message = S::Message>,
+{
+    if account.is_empty() || key.is_empty() || provider.account() != account {
+        return Err(DispatchError::Conflict);
+    }
+    let (generation, message) = store
+        .claim_fenced(account, key)
+        .map_err(DispatchError::Store)?
+        .ok_or(DispatchError::Conflict)?;
+    let next = match provider.submit(&message) {
+        SubmissionOutcome::Accepted => DeliveryState::Accepted,
+        SubmissionOutcome::DefinitelyNotSubmitted => DeliveryState::Queued,
+        SubmissionOutcome::Ambiguous => DeliveryState::Uncertain,
+        SubmissionOutcome::Rejected => DeliveryState::Rejected,
+    };
+    if !store
+        .finish_fenced(account, key, generation, next)
+        .map_err(DispatchError::Store)?
+    {
+        return Err(DispatchError::Conflict);
+    }
+    Ok(next)
+}
+
+#[cfg(test)]
+mod fenced_tests {
+    use super::*;
+
+    struct Store {
+        generation: u64,
+        state: DeliveryState,
+    }
+
+    impl FencedOutboxStore for Store {
+        type Error = ();
+        type Message = ();
+        fn claim_fenced(
+            &mut self,
+            account: &str,
+            key: &str,
+        ) -> Result<Option<(u64, ())>, ()> {
+            if account != "a" || key != "m" || self.state != DeliveryState::Queued {
+                return Ok(None);
+            }
+            self.generation = self.generation.checked_add(1).ok_or(())?;
+            self.state = DeliveryState::Submitting;
+            Ok(Some((self.generation, ())))
+        }
+        fn finish_fenced(
+            &mut self,
+            account: &str,
+            key: &str,
+            generation: u64,
+            next: DeliveryState,
+        ) -> Result<bool, ()> {
+            if account != "a"
+                || key != "m"
+                || self.generation != generation
+                || self.state != DeliveryState::Submitting
+                || next == DeliveryState::Submitting
+            {
+                return Ok(false);
+            }
+            self.state = next;
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn stale_completion_cannot_overwrite_new_claim() {
+        let mut store = Store {
+            generation: 0,
+            state: DeliveryState::Queued,
+        };
+        let (old, ()) = store.claim_fenced("a", "m").unwrap().unwrap();
+        // Simulate exclusive recovery followed by authoritative reconciliation.
+        store.state = DeliveryState::Uncertain;
+        store.state = DeliveryState::Queued;
+        let (new, ()) = store.claim_fenced("a", "m").unwrap().unwrap();
+        assert_ne!(old, new);
+        assert_eq!(
+            store.finish_fenced("a", "m", old, DeliveryState::Accepted),
+            Ok(false)
+        );
+        assert_eq!(store.state, DeliveryState::Submitting);
+        assert_eq!(
+            store.finish_fenced("a", "m", new, DeliveryState::Accepted),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn generation_exhaustion_fails_closed() {
+        let mut store = Store {
+            generation: u64::MAX,
+            state: DeliveryState::Queued,
+        };
+        assert_eq!(store.claim_fenced("a", "m"), Err(()));
+        assert_eq!(store.state, DeliveryState::Queued);
+    }
+}
