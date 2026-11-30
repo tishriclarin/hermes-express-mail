@@ -42,3 +42,35 @@ fn rejects_zero_key() {
     let d = Dir::new();
     assert!(Store::open(&d.0, &[0;32]).is_err());
 }
+
+ // Run the same test executable as a separate OS process. The child must
+ // fail to open while the parent owns the lock, then succeed after release.
+#[test]
+fn subprocess_lock_probe() {
+    let Some(dir) = std::env::var_os("HERMES_TEST_LOCK_DIR") else { return; };
+    let result = Store::open(std::path::Path::new(&dir), &[42; 32]);
+    if std::env::var_os("HERMES_TEST_EXPECT_LOCKED").is_some() {
+        assert!(matches!(result, Err(hermes_encrypted_outbox::Error::Io)));
+    } else {
+        assert!(result.is_ok());
+    }
+}
+
+#[test]
+fn independent_process_ownership() {
+    let d = Dir::new();
+    let owner = Store::open(&d.0, &[42; 32]).unwrap();
+    let probe = |locked: bool| {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "subprocess_lock_probe", "--nocapture"])
+            .env("HERMES_TEST_LOCK_DIR", &d.0)
+            .env_remove("HERMES_TEST_EXPECT_LOCKED");
+        if locked { cmd.env("HERMES_TEST_EXPECT_LOCKED", "1"); }
+        let output = cmd.output().unwrap();
+        assert!(output.status.success(), "child probe failed: {:?}", output);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    };
+    probe(true);
+    drop(owner);
+    probe(false);
+}
