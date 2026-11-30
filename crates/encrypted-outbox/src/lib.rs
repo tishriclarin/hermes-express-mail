@@ -18,6 +18,20 @@ impl Store {
     /// inode. Never unlink the lock file. No network filesystem support.
     pub fn open(dir: &Path, key: &[u8;32]) -> Result<Self, Error> {
         if key.iter().all(|b| *b == 0) { return Err(Error::Invalid); }
+        // Defense in depth: reject redirected or non-regular storage paths.
+        // This is not a substitute for an OS-enforced private directory:
+        // metadata checks alone cannot prevent concurrent path replacement.
+        if !std::fs::symlink_metadata(dir)?.file_type().is_dir() {
+            return Err(Error::Invalid);
+        }
+        for name in ["outbox.lock", "outbox.db", "outbox.db-journal", "outbox.db-wal", "outbox.db-shm"] {
+            match std::fs::symlink_metadata(dir.join(name)) {
+                Ok(meta) if !meta.file_type().is_file() => return Err(Error::Invalid),
+                Ok(_) => {},
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+                Err(e) => return Err(e.into()),
+            }
+        }
         let owner = OpenOptions::new().read(true).write(true).create(true)
             .truncate(false).open(dir.join("outbox.lock"))?;
         FileExt::try_lock_exclusive(&owner)?;
