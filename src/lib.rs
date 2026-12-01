@@ -3,6 +3,7 @@
 
 pub mod attachment;
 pub mod audit;
+pub mod auth;
 pub mod lock;
 #[cfg(any(test, feature = "mock-provider"))]
 pub mod mock;
