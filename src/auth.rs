@@ -116,6 +116,62 @@ impl BoundAuthorization {
         }
         self.attempt.accept(account, state, code, now)
     }
+    /// Parse a raw query-mode callback for the registered, query-free redirect.
+    /// Strictly reject duplicate or unknown fields, malformed escapes and fragments.
+    /// Returns the authorization code and verifier together, both zeroized on drop; callers must never log them.
+    pub fn accept_url(self, account: &str, callback: &str, now: u64)
+        -> Result<(Zeroizing<String>, Zeroizing<String>), CallbackError> {
+        if callback.len() > 32768 || callback.contains('#')
+            || callback.chars().any(char::is_control) {
+            return Err(CallbackError::InvalidState);
+        }
+        let (base, query) = callback.split_once('?').ok_or(CallbackError::InvalidState)?;
+        if base != self.redirect || self.redirect.contains('?') || self.redirect.contains('#') {
+            return Err(CallbackError::InvalidState);
+        }
+        let (mut state, mut code, mut issuer) = (None, None, None);
+        for pair in query.split('&') {
+            let (key, value) = pair.split_once('=').ok_or(CallbackError::InvalidState)?;
+            let key = decode_form(key)?;
+            let slot = match key.as_str() {
+                "state" => &mut state,
+                "code" => &mut code,
+                "iss" => &mut issuer,
+                _ => return Err(CallbackError::InvalidState),
+            };
+            if slot.is_some() { return Err(CallbackError::InvalidState); }
+            *slot = Some(decode_form(value)?);
+        }
+        let state = state.ok_or(CallbackError::InvalidState)?;
+        let code = code.ok_or(CallbackError::InvalidCode)?;
+        let issuer = issuer.ok_or(CallbackError::InvalidState)?;
+        let verifier = self.accept(account, base, &issuer, &state, &code, now)?;
+        Ok((code, verifier))
+    }
+
+}
+
+fn decode_form(input: &str) -> Result<Zeroizing<String>, CallbackError> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(input.len()));
+    let mut iter = input.bytes();
+    fn hex(b: u8) -> Option<u8> {
+        match b { b'0'..=b'9' => Some(b-b'0'), b'a'..=b'f' => Some(b-b'a'+10),
+            b'A'..=b'F' => Some(b-b'A'+10), _ => None }
+    }
+    while let Some(b) = iter.next() {
+        bytes.push(match b {
+            b'+' => b' ',
+            b'%' => {
+                let hi = iter.next().and_then(hex).ok_or(CallbackError::InvalidState)?;
+                let lo = iter.next().and_then(hex).ok_or(CallbackError::InvalidState)?;
+                hi * 16 + lo
+            }
+            _ => b,
+        });
+    }
+    let value = std::str::from_utf8(&bytes).map_err(|_| CallbackError::InvalidState)?;
+    if value.chars().any(char::is_control) { return Err(CallbackError::InvalidState); }
+    Ok(Zeroizing::new(value.to_owned()))
 }
 
 fn s256(verifier: &str) -> String {
@@ -162,6 +218,22 @@ mod tests {
                 "app://callback".into(), "https://issuer.example".into()).unwrap();
             let state = a.state_parameter();
             assert_eq!(a.accept("a", redirect, issuer, &state, "code", 11).is_ok(), valid);
+        }
+    }
+    #[test]
+    fn raw_callback_strict_query() {
+        for (suffix, valid) in [
+            ("", true), ("&code=again", false), ("&%63ode=again", false),
+            ("&unknown=x", false), ("&error=denied", false), ("#fragment", false),
+            ("&", false), ("&bad=%ZZ", false),
+        ] {
+            let a = BoundAuthorization::new(OAuthAttempt::start("a".into(), 10, 60).unwrap(),
+                "app://callback".into(), "https://issuer.example".into()).unwrap();
+            let url = format!("app://callback?state={}&code=a%2Bb&iss=https%3A%2F%2Fissuer.example{}",
+                a.state_parameter(), suffix);
+            let result = a.accept_url("a", &url, 11);
+            assert_eq!(result.is_ok(), valid);
+            if let Ok((code, _)) = result { assert_eq!(code.as_str(), "a+b"); }
         }
     }
     fn pending() -> PendingAuthorization {
