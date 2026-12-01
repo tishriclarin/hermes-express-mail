@@ -34,8 +34,26 @@ impl Store {
                 Err(e) => return Err(e.into()),
             }
         }
-        let owner = OpenOptions::new().read(true).write(true).create(true)
-            .truncate(false).open(dir.join("outbox.lock"))?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let owner = options.open(dir.join("outbox.lock"))?;
+        // Check the opened object too, not just its preflight pathname.
+        let opened = owner.metadata()?;
+        if !opened.is_file() { return Err(Error::Invalid); }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let current = std::fs::symlink_metadata(dir.join("outbox.lock"))?;
+            if !current.is_file() || opened.nlink() != 1
+                || opened.dev() != current.dev() || opened.ino() != current.ino() {
+                return Err(Error::Invalid);
+            }
+        }
         FileExt::try_lock_exclusive(&owner)?;
         let mut db = Connection::open(dir.join("outbox.db"))?;
         let version: String = db.query_row("PRAGMA cipher_version", [], |r| r.get(0))
