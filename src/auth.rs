@@ -281,3 +281,55 @@ mod tests {
         assert_eq!(p.accept("a", &[7; 32], "code", 99), Err(CallbackError::Consumed));
     }
 }
+
+
+/// Encode an OAuth form component without allowing parameter injection.
+fn form_component(value: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(char::from(b)),
+            _ => { write!(&mut out, "%{:02X}", b).expect("writing to String"); }
+        }
+    }
+    out
+}
+
+/// Construct the public-client authorization query for a bound attempt.
+/// The transport must append this to a separately validated, query-free HTTPS endpoint.
+/// No password, client secret or verifier is included.
+impl BoundAuthorization {
+    pub fn authorization_query(&self, client_id: &str, scope: &str) -> Result<Zeroizing<String>, StartError> {
+        if client_id.is_empty() || client_id.len() > 1024 || scope.is_empty() || scope.len() > 4096
+            || client_id.chars().any(char::is_control)
+            || !scope.bytes().all(|b| b == 0x20 || b == 0x21 || (0x23..=0x5b).contains(&b) || (0x5d..=0x7e).contains(&b))
+            || scope.split(' ').any(str::is_empty) {
+            return Err(StartError::Invalid);
+        }
+        Ok(Zeroizing::new(format!(
+            "response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
+            form_component(client_id), form_component(&self.redirect), form_component(scope),
+            self.state_parameter(), self.challenge()
+        )))
+    }
+}
+
+#[cfg(test)]
+mod authorization_query_tests {
+    use super::*;
+    #[test]
+    fn query_encodes_untrusted_values_and_uses_s256() {
+        let a = BoundAuthorization::new(OAuthAttempt::start("a".into(), 10, 60).unwrap(),
+            "app://callback".into(), "https://issuer.example".into()).unwrap();
+        let q = a.authorization_query("client&state=evil", "mail.read mail.send").unwrap();
+        assert!(q.contains("client_id=client%26state%3Devil&"));
+        assert!(q.contains("redirect_uri=app%3A%2F%2Fcallback&"));
+        assert!(q.contains("scope=mail.read%20mail.send&"));
+        assert_eq!(q.split('&').count(), 7);
+        assert!(q.ends_with("code_challenge_method=S256"));
+        assert!(!q.contains("code_verifier"));
+        assert!(a.authorization_query("client", "mail.read  mail.send").is_err());
+        assert!(a.authorization_query("client", "mail.read\nmail.send").is_err());
+    }
+}
