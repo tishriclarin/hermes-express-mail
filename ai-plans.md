@@ -10,7 +10,6 @@
 | A07 | H09 | Atomic account-scoped page and checkpoint commit; cursor validation and failure tests | Source committed; tests unverified |
 | A08 | H10 | Inert text preview policy, conservative filenames, isolated cache and exclusive export | Policy source committed; tests unverified; cache/export pending |
 | A06 | H07 | Threat model, security enforcement, profiling, CI evidence and packaging | Pending |
-
 | A09 | H11 | OAuth state, PKCE, redirect/issuer binding, browser and token lifecycle | Cryptographic foundation and binding source committed; transport and tests pending |
 
 Update both plans on every feature or requirement change. Never claim test execution without evidence. No live mailbox access without authorization. GoDaddy optional; no legacy protocol fallback.
@@ -30,3 +29,5 @@ Update both plans on every feature or requirement change. Never claim test execu
 2026-12-01 — H01/H02/A03: encrypted Store and core dispatch_fenced exercised together in new account-bound mock integration test (941e0de). Covers immutable payload, cross-account rejection, ambiguous submission and reopen without retry. Test source committed; runtime unverified. Production UI/provider wiring remains pending.
 
 2026-12-01 — H11/A09: synchronized prior OAuth state and PKCE implementation (c41f839) and new exact redirect/issuer comparison wrapper with negative regression cases (3606c09). Wrapper requires trusted callback parsing and mandatory issuer profile; URL validation, duplicate parameter rejection, production wiring and secure token exchange remain pending. Rust compiler and Cargo unavailable locally; runtime unverified.
+
+2026-12-01 — H11/A09: strict raw query-mode callback parser committed (44c7809), with exact query-free redirect matching, mandatory issuer/state/code, duplicate detection after form decoding, bounded input, strict UTF-8/percent decoding, fragment and unknown field rejection, and zeroizing code/verifier return. Regression source added; runtime unverified. This intentionally narrow profile does not establish OX compatibility; browser transport, registered URI configuration validation, token exchange and secure storage remain pending.
