@@ -1,5 +1,9 @@
-//! Provider-independent OAuth callback correlation. Transport, entropy, PKCE
-//! hashing and secure token storage must be supplied by the platform adapter.
+//! Provider-independent OAuth callback correlation and PKCE S256.
+//! Browser transport, exact redirect validation and secure token storage remain platform responsibilities.
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use zeroize::{Zeroize, Zeroizing};
 #[derive(Debug, PartialEq, Eq)]
 pub enum CallbackError { InvalidState, Expired, Consumed, InvalidCode }
 
@@ -25,9 +29,7 @@ impl PendingAuthorization {
         if self.consumed { return Err(CallbackError::Consumed); }
         self.consumed = true;
         if now >= self.expires_at { return Err(CallbackError::Expired); }
-        let difference = self.state.iter().zip(state.iter())
-            .fold(0u8, |acc, (a, b)| acc | (*a ^ *b));
-        if account != self.account || difference != 0 {
+        if account != self.account || !bool::from(self.state.ct_eq(state)) {
             return Err(CallbackError::InvalidState);
         }
         if code.is_empty() || code.len() > 8192 || code.chars().any(char::is_control) {
@@ -37,9 +39,84 @@ impl PendingAuthorization {
     }
 }
 
+impl Drop for PendingAuthorization {
+    fn drop(&mut self) { self.state.zeroize(); }
+}
+
+/// Ephemeral authorization secrets. No Debug, Clone or serialization.
+pub struct OAuthAttempt {
+    pending: PendingAuthorization,
+    verifier: Zeroizing<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartError { Entropy, Invalid }
+
+impl OAuthAttempt {
+    pub fn start(account: String, now: u64, lifetime: u64) -> Result<Self, StartError> {
+        if lifetime == 0 || lifetime > 600 { return Err(StartError::Invalid); }
+        let expires = now.checked_add(lifetime).ok_or(StartError::Invalid)?;
+        let mut state = Zeroizing::new([0u8; 32]);
+        let mut entropy = Zeroizing::new([0u8; 32]);
+        getrandom::getrandom(&mut state[..]).map_err(|_| StartError::Entropy)?;
+        getrandom::getrandom(&mut entropy[..]).map_err(|_| StartError::Entropy)?;
+        if entropy.iter().all(|b| *b == 0) { return Err(StartError::Entropy); }
+        let pending = PendingAuthorization::new(account, *state, expires).ok_or(StartError::Invalid)?;
+        let verifier = Zeroizing::new(URL_SAFE_NO_PAD.encode(&entropy[..]));
+        Ok(Self { pending, verifier })
+    }
+
+    pub fn state_parameter(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.pending.state)
+    }
+
+    pub fn challenge(&self) -> String { s256(self.verifier.as_str()) }
+
+    /// Consume the attempt and release the verifier only after callback validation.
+    /// Caller must validate exact redirect and issuer before invoking this method.
+    pub fn accept(mut self, account: &str, state: &str, code: &str, now: u64)
+        -> Result<Zeroizing<String>, CallbackError> {
+        if state.len() != 43 { return Err(CallbackError::InvalidState); }
+        let mut decoded = Zeroizing::new([0u8; 32]);
+        let count = URL_SAFE_NO_PAD.decode_slice(state, &mut decoded[..])
+            .map_err(|_| CallbackError::InvalidState)?;
+        if count != 32 { return Err(CallbackError::InvalidState); }
+        self.pending.accept(account, &decoded, code, now)?;
+        Ok(self.verifier)
+    }
+}
+
+fn s256(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rfc7636_vector() {
+        assert_eq!(s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+    #[test]
+    fn generated_attempt_roundtrip() {
+        let a = OAuthAttempt::start("a".into(), 10, 60).unwrap();
+        let state = a.state_parameter();
+        let challenge = a.challenge();
+        let verifier = a.accept("a", &state, "code", 11).unwrap();
+        assert_eq!(verifier.len(), 43);
+        assert_eq!(s256(verifier.as_str()), challenge);
+    }
+    #[test]
+    fn generated_attempt_rejects_wrong_account_and_expiry() {
+        let a = OAuthAttempt::start("a".into(), 10, 60).unwrap();
+        let state = a.state_parameter();
+        assert!(matches!(a.accept("b", &state, "code", 11), Err(CallbackError::InvalidState)));
+        let a = OAuthAttempt::start("a".into(), 10, 60).unwrap();
+        let state = a.state_parameter();
+        assert!(matches!(a.accept("a", &state, "code", 70), Err(CallbackError::Expired)));
+        assert!(OAuthAttempt::start("a".into(), u64::MAX, 1).is_err());
+    }
     fn pending() -> PendingAuthorization {
         PendingAuthorization::new("a".into(), [7; 32], 100).unwrap()
     }
