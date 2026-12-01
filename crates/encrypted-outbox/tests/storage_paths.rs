@@ -21,6 +21,13 @@ fn rejects_redirected_storage_paths_without_touching_target() {
         assert_eq!(fs::read(&target).unwrap(), b"sentinel");
         fs::remove_file(path).unwrap();
     }
+    for name in ["outbox.lock", "outbox.db", "outbox.db-journal", "outbox.db-wal", "outbox.db-shm"] {
+        let path = dir.join(name);
+        fs::hard_link(&target, &path).unwrap();
+        assert!(Store::open(&dir, &key).is_err(), "hard link: {name}");
+        assert_eq!(fs::read(&target).unwrap(), b"sentinel");
+        fs::remove_file(path).unwrap();
+    }
     let alias = root.join("alias");
     symlink(&dir, &alias).unwrap();
     assert!(Store::open(&alias, &key).is_err());
