@@ -27,6 +27,8 @@ impl Store {
         for name in ["outbox.lock", "outbox.db", "outbox.db-journal", "outbox.db-wal", "outbox.db-shm"] {
             match std::fs::symlink_metadata(dir.join(name)) {
                 Ok(meta) if !meta.file_type().is_file() => return Err(Error::Invalid),
+                #[cfg(unix)]
+                Ok(meta) if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 => return Err(Error::Invalid),
                 Ok(_) => {},
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
                 Err(e) => return Err(e.into()),
