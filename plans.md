@@ -28,3 +28,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-01 — H02/A03: Unix storage preflight rejects multiply linked regular files (a90cfda); five hard-link regression cases added (6a8fbf8). Runtime verification pending. This is defense in depth, not race-safe access or private-directory enforcement. Windows equivalent and production integration remain pending.
 
 2026-12-01 — H02/A03: new Unix lock files request mode 0600; opened lock metadata is checked against current pathname device/inode and single-link requirements (e574573). Regression for lock permissions committed (8669c8c). Runtime unverified; existing file permissions, trusted directory ownership/ancestors, race-safe database opening, Windows ACL enforcement and production integration remain pending.
+
+2026-12-01 — H01/H02/A03: encrypted Store and core dispatch_fenced exercised together in new account-bound mock integration test (941e0de). Covers immutable payload, cross-account rejection, ambiguous submission and reopen without retry. Test source committed; runtime unverified. Production UI/provider wiring remains pending.
