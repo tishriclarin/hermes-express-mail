@@ -14,7 +14,6 @@ Living plan; update with every scope or status change. No completion dates promi
 | H09 | AI | Transactional incremental synchronization | H02,H04 | Contract source committed; backend and tests pending |
 | H10 | AI | Attachment isolation and safe export | H02,H05 | Presentation policy source committed; integration pending |
 | H08 | Human | License decision | — | Pending |
-
 | H11 | AI | Provider-neutral OAuth authentication | — | PKCE and callback binding source committed; transport, secure storage and tests pending |
 
 See ai-plans.md for execution details. Status is evidence-based; no production release yet.
@@ -34,3 +33,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-01 — H01/H02/A03: encrypted Store and core dispatch_fenced exercised together in new account-bound mock integration test (941e0de). Covers immutable payload, cross-account rejection, ambiguous submission and reopen without retry. Test source committed; runtime unverified. Production UI/provider wiring remains pending.
 
 2026-12-01 — H11/A09: synchronized prior OAuth state and PKCE implementation (c41f839) and new exact redirect/issuer comparison wrapper with negative regression cases (3606c09). Wrapper requires trusted callback parsing and mandatory issuer profile; URL validation, duplicate parameter rejection, production wiring and secure token exchange remain pending. Rust compiler and Cargo unavailable locally; runtime unverified.
+
+2026-12-01 — H11/A09: strict raw query-mode callback parser committed (44c7809), with exact query-free redirect matching, mandatory issuer/state/code, duplicate detection after form decoding, bounded input, strict UTF-8/percent decoding, fragment and unknown field rejection, and zeroizing code/verifier return. Regression source added; runtime unverified. This intentionally narrow profile does not establish OX compatibility; browser transport, registered URI configuration validation, token exchange and secure storage remain pending.
