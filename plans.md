@@ -15,6 +15,8 @@ Living plan; update with every scope or status change. No completion dates promi
 | H10 | AI | Attachment isolation and safe export | H02,H05 | Presentation policy source committed; integration pending |
 | H08 | Human | License decision | — | Pending |
 
+| H11 | AI | Provider-neutral OAuth authentication | — | PKCE and callback binding source committed; transport, secure storage and tests pending |
+
 See ai-plans.md for execution details. Status is evidence-based; no production release yet.
 
 2026-11-30 — H01/A03: four file-backed SQLite 3.46.1 transaction tests passed locally (competing claims, rollback, stale completion, reopen persistence). Synthetic plaintext test only; encrypted Rust adapter and exclusive worker ownership remain pending.
@@ -30,3 +32,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-01 — H02/A03: new Unix lock files request mode 0600; opened lock metadata is checked against current pathname device/inode and single-link requirements (e574573). Regression for lock permissions committed (8669c8c). Runtime unverified; existing file permissions, trusted directory ownership/ancestors, race-safe database opening, Windows ACL enforcement and production integration remain pending.
 
 2026-12-01 — H01/H02/A03: encrypted Store and core dispatch_fenced exercised together in new account-bound mock integration test (941e0de). Covers immutable payload, cross-account rejection, ambiguous submission and reopen without retry. Test source committed; runtime unverified. Production UI/provider wiring remains pending.
+
+2026-12-01 — H11/A09: synchronized prior OAuth state and PKCE implementation (c41f839) and new exact redirect/issuer comparison wrapper with negative regression cases (3606c09). Wrapper requires trusted callback parsing and mandatory issuer profile; URL validation, duplicate parameter rejection, production wiring and secure token exchange remain pending. Rust compiler and Cargo unavailable locally; runtime unverified.
