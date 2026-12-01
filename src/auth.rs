@@ -99,6 +99,10 @@ pub struct BoundAuthorization {
 impl BoundAuthorization {
     pub fn new(attempt: OAuthAttempt, redirect: String, issuer: String) -> Result<Self, StartError> {
         if redirect.is_empty() || issuer.is_empty()
+            || redirect.contains('?') || redirect.contains('#')
+            || issuer.contains('?') || issuer.contains('#')
+            || redirect.chars().any(char::is_whitespace)
+            || issuer.chars().any(char::is_whitespace)
             || redirect.chars().any(char::is_control)
             || issuer.chars().any(char::is_control) {
             return Err(StartError::Invalid);
@@ -234,6 +238,25 @@ mod tests {
             let result = a.accept_url("a", &url, 11);
             assert_eq!(result.is_ok(), valid);
             if let Ok((code, _)) = result { assert_eq!(code.as_str(), "a+b"); }
+        }
+    }
+
+    #[test]
+    fn malformed_callback_values_are_rejected() {
+        for (code, issuer) in [
+            ("%ZZ", "https%3A%2F%2Fissuer.example"),
+            ("%FF", "https%3A%2F%2Fissuer.example"),
+            ("%00", "https%3A%2F%2Fissuer.example"),
+            ("%0D%0A", "https%3A%2F%2Fissuer.example"),
+            ("", "https%3A%2F%2Fissuer.example"),
+            ("valid", "https%3A%2F%2Fother.example"),
+        ] {
+            let a = BoundAuthorization::new(
+                OAuthAttempt::start("a".into(), 10, 60).unwrap(),
+                "app://callback".into(), "https://issuer.example".into()).unwrap();
+            let url = format!("app://callback?state={}&code={}&iss={}",
+                a.state_parameter(), code, issuer);
+            assert!(a.accept_url("a", &url, 11).is_err());
         }
     }
     fn pending() -> PendingAuthorization {
