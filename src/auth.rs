@@ -86,6 +86,38 @@ impl OAuthAttempt {
     }
 }
 
+/// Bind a pending attempt to the registered redirect and expected issuer.
+/// The transport must parse the callback once, reject duplicate parameters,
+/// and pass the exact redirect base (without OAuth response parameters).
+/// Issuer is mandatory for this profile; no implicit legacy fallback.
+pub struct BoundAuthorization {
+    attempt: OAuthAttempt,
+    redirect: String,
+    issuer: String,
+}
+
+impl BoundAuthorization {
+    pub fn new(attempt: OAuthAttempt, redirect: String, issuer: String) -> Result<Self, StartError> {
+        if redirect.is_empty() || issuer.is_empty()
+            || redirect.chars().any(char::is_control)
+            || issuer.chars().any(char::is_control) {
+            return Err(StartError::Invalid);
+        }
+        Ok(Self { attempt, redirect, issuer })
+    }
+
+    pub fn state_parameter(&self) -> String { self.attempt.state_parameter() }
+    pub fn challenge(&self) -> String { self.attempt.challenge() }
+
+    pub fn accept(self, account: &str, redirect: &str, issuer: &str,
+        state: &str, code: &str, now: u64) -> Result<Zeroizing<String>, CallbackError> {
+        if redirect != self.redirect || issuer != self.issuer {
+            return Err(CallbackError::InvalidState);
+        }
+        self.attempt.accept(account, state, code, now)
+    }
+}
+
 fn s256(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
@@ -116,6 +148,21 @@ mod tests {
         let state = a.state_parameter();
         assert!(matches!(a.accept("a", &state, "code", 70), Err(CallbackError::Expired)));
         assert!(OAuthAttempt::start("a".into(), u64::MAX, 1).is_err());
+    }
+    #[test]
+    fn bound_callback_rejects_redirect_and_issuer_mismatch() {
+        for (redirect, issuer, valid) in [
+            ("app://callback", "https://issuer.example", true),
+            ("app://callback/extra", "https://issuer.example", false),
+            ("app://callback", "https://other.example", false),
+            ("app://callback", "", false),
+        ] {
+            let a = BoundAuthorization::new(
+                OAuthAttempt::start("a".into(), 10, 60).unwrap(),
+                "app://callback".into(), "https://issuer.example".into()).unwrap();
+            let state = a.state_parameter();
+            assert_eq!(a.accept("a", redirect, issuer, &state, "code", 11).is_ok(), valid);
+        }
     }
     fn pending() -> PendingAuthorization {
         PendingAuthorization::new("a".into(), [7; 32], 100).unwrap()
