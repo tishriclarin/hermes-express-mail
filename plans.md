@@ -39,3 +39,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-01 — H11/A09: reject query/fragment and whitespace in redirect/issuer binding configuration; add malformed callback value regression cases (552c769). Source reviewed; runtime unverified. Full HTTPS endpoint validation and transport remain pending.
 
 2026-12-01 — H11/A09: bound public-client authorization query builder committed (6efba12), with percent encoding, scope syntax validation, PKCE S256 and injection regression source. No verifier or client secret included. Source reviewed; Rust/Cargo unavailable locally, runtime unverified. HTTPS endpoint validation, browser transport and provider-specific scope approval remain pending.
+
+2026-12-02 — H11/A09: HTTPS endpoint policy prototype exposed as core module (9eada73), with URL parser dependency (61200cd), port-zero rejection and regression source. Rust/Cargo unavailable locally; compile and test execution unverified. Authentication call-site enforcement, trusted profile binding, redirect policy, browser and token transport remain pending. No live OX verification.
