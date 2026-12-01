@@ -24,3 +24,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-01 — H02/A03: raw SQLCipher key encoding corrected and temporary key buffer zeroization added. Independent OS-process lock contention/release regression committed (adafda5); runtime results not yet verified. Production integration and OS secure storage remain pending.
 
 2026-12-01 — H02/A03: startup-only recovery and regression committed; storage path preflight rejects symlinks and nonregular files (5f49158), with Unix regression source. Runtime verification pending. Preflight is not race-safe and does not establish OS-private directory permissions; platform-specific enforcement remains a release blocker.
+
+2026-12-01 — H02/A03: Unix storage preflight rejects multiply linked regular files (a90cfda); five hard-link regression cases added (6a8fbf8). Runtime verification pending. This is defense in depth, not race-safe access or private-directory enforcement. Windows equivalent and production integration remain pending.
