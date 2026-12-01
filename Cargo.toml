@@ -9,3 +9,10 @@ path = "src/lib.rs"
 
 [features]
 mock-provider = []
+
+[dependencies]
+getrandom = "0.2"
+sha2 = "0.10"
+base64 = "0.22"
+zeroize = "1.8"
+subtle = "2.6"
