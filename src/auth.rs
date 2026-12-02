@@ -98,7 +98,7 @@ pub struct BoundAuthorization {
 
 impl BoundAuthorization {
     pub fn new(attempt: OAuthAttempt, redirect: String, issuer: String) -> Result<Self, StartError> {
-        if redirect.is_empty() || issuer.is_empty()
+        if crate::provider_endpoint::endpoint(&issuer).is_err() || redirect.is_empty() || issuer.is_empty()
             || redirect.contains('?') || redirect.contains('#')
             || issuer.contains('?') || issuer.contains('#')
             || redirect.chars().any(char::is_whitespace)
@@ -331,5 +331,55 @@ mod authorization_query_tests {
         assert!(!q.contains("code_verifier"));
         assert!(a.authorization_query("client", "mail.read  mail.send").is_err());
         assert!(a.authorization_query("client", "mail.read\nmail.send").is_err());
+    }
+}
+
+impl BoundAuthorization {
+    /// Build a browser URL only for a validated HTTPS endpoint on the
+    /// configured issuer's origin. Cross-origin profiles require a future
+    /// explicit trust policy; never infer trust from a callback.
+    pub fn authorization_url(&self, endpoint: &str, client_id: &str, scope: &str)
+        -> Result<Zeroizing<String>, StartError> {
+        let issuer = crate::provider_endpoint::endpoint(&self.issuer)
+            .map_err(|_| StartError::Invalid)?;
+        let mut target = crate::provider_endpoint::endpoint(endpoint)
+            .map_err(|_| StartError::Invalid)?;
+        if issuer.origin() != target.origin() {
+            return Err(StartError::Invalid);
+        }
+        let query = self.authorization_query(client_id, scope)?;
+        target.set_query(Some(query.as_str()));
+        Ok(Zeroizing::new(target.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod endpoint_binding_tests {
+    use super::*;
+
+    #[test]
+    fn browser_url_requires_issuer_origin() {
+        let a = BoundAuthorization::new(
+            OAuthAttempt::start("a".into(), 10, 60).unwrap(),
+            "app://callback".into(), "https://issuer.example".into()).unwrap();
+        let result = a.authorization_url("https://issuer.example:443/oauth/authorize",
+            "client&state=evil", "mail.read").unwrap();
+        let parsed = url::Url::parse(result.as_str()).unwrap();
+        assert_eq!(parsed.path(), "/oauth/authorize");
+        assert_eq!(parsed.query_pairs().filter(|(k, _)| k == "state").count(), 1);
+        assert!(parsed.query_pairs().any(|(k,v)| k == "client_id" && v == "client&state=evil"));
+        for endpoint in ["http://issuer.example/oauth", "https://other.example/oauth",
+            "https://issuer.example:8443/oauth", "https://issuer.example@other.example/oauth",
+            "https://issuer.example/oauth?state=evil", "https://issuer.example/oauth#fragment"] {
+            assert!(a.authorization_url(endpoint, "client", "mail.read").is_err());
+        }
+    }
+
+    #[test]
+    fn invalid_issuer_rejected_at_binding() {
+        for issuer in ["http://issuer.example", "https://user@issuer.example", "not-a-url"] {
+            assert!(BoundAuthorization::new(OAuthAttempt::start("a".into(), 10, 60).unwrap(),
+                "app://callback".into(), issuer.into()).is_err());
+        }
     }
 }
