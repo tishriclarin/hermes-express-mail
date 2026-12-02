@@ -499,3 +499,54 @@ mod profile_tests {
         assert!(!body.contains("client_secret"));
     }
 }
+
+ 
+/// Transport-independent response policy. A redirect is never a token response.
+/// The HTTP adapter must disable redirects before sending any request.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TokenResponseError { Redirect, HttpStatus, ContentType, TooLarge, Empty }
+
+pub const MAX_TOKEN_RESPONSE_BYTES: usize = 65536;
+
+/// Validate response metadata before parsing any credential-bearing JSON.
+/// The adapter must enforce the same size limit while streaming the body,
+/// including after decompression, rather than buffering an unlimited response.
+pub fn validate_token_response(status: u16, content_type: Option<&str>, body_len: usize)
+    -> Result<(), TokenResponseError> {
+    if (300..400).contains(&status) { return Err(TokenResponseError::Redirect); }
+    if status != 200 { return Err(TokenResponseError::HttpStatus); }
+    let media = content_type.and_then(|v| v.split(';').next()).unwrap_or("").trim();
+    if !media.eq_ignore_ascii_case("application/json") {
+        return Err(TokenResponseError::ContentType);
+    }
+    if body_len > MAX_TOKEN_RESPONSE_BYTES { return Err(TokenResponseError::TooLarge); }
+    if body_len == 0 { return Err(TokenResponseError::Empty); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod token_response_policy_tests {
+    use super::*;
+    #[test]
+    fn rejects_redirects_and_non_success_statuses() {
+        for status in [301, 302, 303, 307, 308] {
+            assert_eq!(validate_token_response(status, Some("application/json"), 10),
+                Err(TokenResponseError::Redirect));
+        }
+        for status in [201, 204, 400, 401, 429, 500] {
+            assert_eq!(validate_token_response(status, Some("application/json"), 10),
+                Err(TokenResponseError::HttpStatus));
+        }
+    }
+    #[test]
+    fn requires_bounded_json_response() {
+        assert_eq!(validate_token_response(200, Some("Application/JSON; charset=utf-8"), 10), Ok(()));
+        for media in [None, Some("text/html"), Some("application/jsonp")] {
+            assert_eq!(validate_token_response(200, media, 10), Err(TokenResponseError::ContentType));
+        }
+        assert_eq!(validate_token_response(200, Some("application/json"), 0), Err(TokenResponseError::Empty));
+        assert_eq!(validate_token_response(200, Some("application/json"), MAX_TOKEN_RESPONSE_BYTES), Ok(()));
+        assert_eq!(validate_token_response(200, Some("application/json"), MAX_TOKEN_RESPONSE_BYTES + 1),
+            Err(TokenResponseError::TooLarge));
+    }
+}
