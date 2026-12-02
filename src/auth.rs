@@ -550,3 +550,62 @@ mod token_response_policy_tests {
             Err(TokenResponseError::TooLarge));
     }
 }
+
+
+/// Read a token response without buffering more than the configured limit
+/// plus one sentinel byte. The HTTP adapter must supply a deadline-bound
+/// decoded body and disable redirects before sending credentials.
+pub fn read_token_body<R: std::io::Read>(
+    status: u16, content_type: Option<&str>, reader: R,
+) -> Result<Zeroizing<Vec<u8>>, TokenBodyError> {
+    use std::io::Read;
+    validate_token_response(status, content_type, 1).map_err(TokenBodyError::Policy)?;
+    let mut body = Zeroizing::new(Vec::with_capacity(MAX_TOKEN_RESPONSE_BYTES + 1));
+    reader.take((MAX_TOKEN_RESPONSE_BYTES + 1) as u64)
+        .read_to_end(&mut *body).map_err(|_| TokenBodyError::Read)?;
+    validate_token_response(status, content_type, body.len()).map_err(TokenBodyError::Policy)?;
+    Ok(body)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TokenBodyError { Policy(TokenResponseError), Read }
+
+#[cfg(test)]
+mod token_body_tests {
+    use super::*;
+    use std::io::{self, Read};
+    #[test]
+    fn bounded_reader_rejects_infinite_body() {
+        let mut reader = io::repeat(b'x');
+        assert!(matches!(read_token_body(200, Some("application/json"), &mut reader),
+            Err(TokenBodyError::Policy(TokenResponseError::TooLarge))));
+    }
+    #[test]
+    fn accepts_exact_limit_and_rejects_empty() {
+        let data = vec![b'x'; MAX_TOKEN_RESPONSE_BYTES];
+        assert_eq!(read_token_body(200, Some("application/json"), &data[..]).unwrap().len(), data.len());
+        assert!(matches!(read_token_body(200, Some("application/json"), io::empty()),
+            Err(TokenBodyError::Policy(TokenResponseError::Empty))));
+    }
+    struct NeverRead;
+    impl Read for NeverRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> { panic!("must reject metadata before reading") }
+    }
+    #[test]
+    fn rejects_metadata_before_reading() {
+        assert!(matches!(read_token_body(307, Some("application/json"), NeverRead),
+            Err(TokenBodyError::Policy(TokenResponseError::Redirect))));
+        assert!(matches!(read_token_body(200, None, NeverRead),
+            Err(TokenBodyError::Policy(TokenResponseError::ContentType))));
+    }
+    struct Broken;
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::ConnectionReset, "synthetic"))
+        }
+    }
+    #[test]
+    fn read_failure_is_redacted() {
+        assert!(matches!(read_token_body(200, Some("application/json"), Broken), Err(TokenBodyError::Read)));
+    }
+}
