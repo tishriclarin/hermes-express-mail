@@ -383,3 +383,119 @@ mod endpoint_binding_tests {
         }
     }
 }
+
+
+/// Immutable, explicitly configured OAuth profile. Version changes require
+/// a new authorization attempt; no endpoint is accepted from callback data.
+/// This conservative profile supports same-origin endpoints only.
+pub struct OAuthProfile {
+    version: u64,
+    issuer: String,
+    authorization: url::Url,
+    token: url::Url,
+    client_id: String,
+    scope: String,
+    redirect: String,
+}
+
+impl OAuthProfile {
+    pub fn new(version: u64, issuer: String, authorization: &str, token: &str,
+        client_id: String, scope: String, redirect: String) -> Result<Self, StartError> {
+        let parse = |raw: &str| crate::provider_endpoint::endpoint(raw)
+            .map_err(|_| StartError::Invalid);
+        let origin = parse(&issuer)?.origin();
+        let authorization = parse(authorization)?;
+        let token = parse(token)?;
+        if version == 0 || authorization.origin() != origin || token.origin() != origin
+            || authorization == token || client_id.is_empty() || scope.is_empty()
+            || redirect.is_empty() {
+            return Err(StartError::Invalid);
+        }
+        Ok(Self { version, issuer, authorization, token, client_id, scope, redirect })
+    }
+
+    pub fn start(&self, account: String, now: u64, lifetime: u64)
+        -> Result<ProfileAttempt<'_>, StartError> {
+        let bound = BoundAuthorization::new(OAuthAttempt::start(account, now, lifetime)?,
+            self.redirect.clone(), self.issuer.clone())?;
+        let browser_url = bound.authorization_url(self.authorization.as_str(),
+            &self.client_id, &self.scope)?;
+        Ok(ProfileAttempt { profile: self, bound, browser_url })
+    }
+}
+
+/// The immutable profile borrow prevents endpoint replacement during authorization.
+pub struct ProfileAttempt<'a> {
+    profile: &'a OAuthProfile,
+    bound: BoundAuthorization,
+    browser_url: Zeroizing<String>,
+}
+
+impl<'a> ProfileAttempt<'a> {
+    pub fn browser_url(&self) -> &str { self.browser_url.as_str() }
+
+    pub fn accept(self, account: &str, callback: &str, now: u64)
+        -> Result<TokenRequest<'a>, CallbackError> {
+        let (code, verifier) = self.bound.accept_url(account, callback, now)?;
+        Ok(TokenRequest { profile: self.profile, account: account.to_owned(), code, verifier })
+    }
+}
+
+/// Single-use request material; transport must use TLS, disable redirects,
+/// redact request bodies and never automatically retry an ambiguous exchange.
+pub struct TokenRequest<'a> {
+    profile: &'a OAuthProfile,
+    account: String,
+    code: Zeroizing<String>,
+    verifier: Zeroizing<String>,
+}
+
+impl TokenRequest<'_> {
+    pub fn endpoint(&self) -> &url::Url { &self.profile.token }
+    pub fn profile_version(&self) -> u64 { self.profile.version }
+    pub fn account(&self) -> &str { &self.account }
+    pub fn into_form(self) -> Zeroizing<String> {
+        let code = Zeroizing::new(form_component(self.code.as_str()));
+        let verifier = Zeroizing::new(form_component(self.verifier.as_str()));
+        Zeroizing::new(format!(
+            "grant_type=authorization_code&client_id={}&redirect_uri={}&code={}&code_verifier={}",
+            form_component(&self.profile.client_id), form_component(&self.profile.redirect),
+            code.as_str(), verifier.as_str()))
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    fn profile(token: &str, version: u64) -> Result<OAuthProfile, StartError> {
+        OAuthProfile::new(version, "https://issuer.example".into(),
+            "https://issuer.example/authorize", token, "public-client".into(),
+            "mail.read".into(), "app://callback".into())
+    }
+
+    #[test]
+    fn profile_rejects_untrusted_token_endpoints() {
+        for token in ["http://issuer.example/token", "https://other.example/token",
+            "https://issuer.example:8443/token", "https://issuer.example/authorize",
+            "https://issuer.example/token?x=1"] {
+            assert!(profile(token, 1).is_err());
+        }
+        assert!(profile("https://issuer.example/token", 0).is_err());
+    }
+
+    #[test]
+    fn exchange_is_bound_to_account_and_profile() {
+        let p = profile("https://issuer.example/token", 3).unwrap();
+        let a = p.start("account-a".into(), 10, 60).unwrap();
+        let state = a.bound.state_parameter();
+        let callback = format!("app://callback?state={}&code=a%26b&iss=https%3A%2F%2Fissuer.example", state);
+        let request = a.accept("account-a", &callback, 11).unwrap();
+        assert_eq!(request.endpoint().as_str(), "https://issuer.example/token");
+        assert_eq!(request.profile_version(), 3);
+        assert_eq!(request.account(), "account-a");
+        let body = request.into_form();
+        assert!(body.contains("&code=a%26b&code_verifier="));
+        assert_eq!(body.split('&').count(), 5);
+        assert!(!body.contains("client_secret"));
+    }
+}
