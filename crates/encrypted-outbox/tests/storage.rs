@@ -74,3 +74,29 @@ fn independent_process_ownership() {
     drop(owner);
     probe(false);
 }
+
+#[test]
+fn repeated_failed_open_releases_owner() {
+    let d = Dir::new();
+    let key = [42; 32];
+    let mut owner = Store::open(&d.0, &key).unwrap();
+    owner.enqueue("a", "m", b"durable").unwrap();
+    drop(owner);
+    for _ in 0..32 {
+        assert!(matches!(
+            Store::open(&d.0, &[43; 32]),
+            Err(hermes_encrypted_outbox::Error::Encryption)
+        ));
+        let owner = Store::open(&d.0, &key).unwrap();
+        assert!(matches!(
+            Store::open(&d.0, &key),
+            Err(hermes_encrypted_outbox::Error::Io)
+        ));
+        drop(owner);
+    }
+    let mut owner = Store::open(&d.0, &key).unwrap();
+    assert_eq!(
+        owner.claim_fenced("a", "m").unwrap(),
+        Some((1, b"durable".to_vec()))
+    );
+}
