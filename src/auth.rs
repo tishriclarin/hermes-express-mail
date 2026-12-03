@@ -1041,7 +1041,9 @@ fn scope_set(scope: &str) -> Option<std::collections::BTreeSet<&str>> {
     let mut result = std::collections::BTreeSet::new();
     for token in scope.split(' ') {
         if token.is_empty()
-            || !token.bytes().all(|b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
+            || !token
+                .bytes()
+                .all(|b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
             || !result.insert(token)
         {
             return None;
@@ -1080,15 +1082,26 @@ mod credential_json_tests {
             );
             assert!(p.parse_credentials(body.as_bytes()).is_ok());
         }
-        for scope in ["mail.read", "mail.read mail.send admin", "mail.read mail.read", ""] {
+        for scope in [
+            "mail.read",
+            "mail.read mail.send admin",
+            "mail.read mail.read",
+            "",
+        ] {
             let body = format!(
                 r#"{{"access_token":"abc","token_type":"Bearer","expires_in":1,"scope":"{}"}}"#,
                 scope
             );
             assert!(p.parse_credentials(body.as_bytes()).is_err());
         }
-        assert!(p.parse_credentials(br#"{"access_token":"abc","token_type":"Bearer","expires_in":1}"#).is_ok());
-        assert!(p.parse_credentials(br#"{"access_token":"abc","token_type":"Bearer","expires_in":1,"scope":null}"#).is_err());
+        assert!(p
+            .parse_credentials(br#"{"access_token":"abc","token_type":"Bearer","expires_in":1}"#)
+            .is_ok());
+        assert!(p
+            .parse_credentials(
+                br#"{"access_token":"abc","token_type":"Bearer","expires_in":1,"scope":null}"#
+            )
+            .is_err());
     }
 
     #[test]
