@@ -709,9 +709,11 @@ impl TokenRequest<'_> {
         let (status, media, reader) =
             exchange(&profile.token, form.as_str()).map_err(|_| ExchangeError::Transport)?;
         drop(form);
-        let body = read_token_body(status, media.as_deref(), reader)
-            .map_err(ExchangeError::Body)?;
-        profile.parse_credentials(&body).map_err(ExchangeError::Credential)
+        let body =
+            read_token_body(status, media.as_deref(), reader).map_err(ExchangeError::Body)?;
+        profile
+            .parse_credentials(&body)
+            .map_err(ExchangeError::Credential)
     }
 
     pub fn into_form(self) -> Zeroizing<String> {
