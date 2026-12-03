@@ -156,7 +156,10 @@ mod tests {
             coordinator.dispatch(&mut provider, "sample", &()),
             Err(CoordinatorError::Poisoned)
         );
-        assert_eq!(coordinator.recover("sample"), Err(CoordinatorError::Poisoned));
+        assert_eq!(
+            coordinator.recover("sample"),
+            Err(CoordinatorError::Poisoned)
+        );
         assert_eq!(provider.0, 0);
     }
 
@@ -229,11 +232,7 @@ mod tests {
 pub trait BoundOutboxStore {
     type Error;
     type Message;
-    fn claim(
-        &mut self,
-        account: &str,
-        key: &str,
-    ) -> Result<Option<Self::Message>, Self::Error>;
+    fn claim(&mut self, account: &str, key: &str) -> Result<Option<Self::Message>, Self::Error>;
     fn finish(
         &mut self,
         account: &str,
@@ -415,11 +414,7 @@ mod fenced_tests {
     impl FencedOutboxStore for Store {
         type Error = ();
         type Message = ();
-        fn claim_fenced(
-            &mut self,
-            account: &str,
-            key: &str,
-        ) -> Result<Option<(u64, ())>, ()> {
+        fn claim_fenced(&mut self, account: &str, key: &str) -> Result<Option<(u64, ())>, ()> {
             if account != "a" || key != "m" || self.state != DeliveryState::Queued {
                 return Ok(None);
             }
