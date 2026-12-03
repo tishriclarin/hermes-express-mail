@@ -46,16 +46,30 @@ mod tests {
         for mime in ["text/html", "image/svg+xml", "application/pdf", ""] {
             assert_eq!(presentation(mime, 1, 100), Presentation::DownloadOnly);
         }
-        assert_eq!(presentation("text/plain", 101, 100), Presentation::DownloadOnly);
-        assert_eq!(presentation("TEXT/PLAIN", 100, 100), Presentation::PlainText);
+        assert_eq!(
+            presentation("text/plain", 101, 100),
+            Presentation::DownloadOnly
+        );
+        assert_eq!(
+            presentation("TEXT/PLAIN", 100, 100),
+            Presentation::PlainText
+        );
     }
 
     #[test]
     fn names_are_conservative() {
-        for input in ["../../secret", "C:\\Windows\\file", "CON", "a\u{202e}exe", "..."] {
+        for input in [
+            "../../secret",
+            "C:\\Windows\\file",
+            "CON",
+            "a\u{202e}exe",
+            "...",
+        ] {
             let name = safe_name(input);
             assert!(name.starts_with("attachment"));
-            assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')));
+            assert!(name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')));
         }
     }
 }
