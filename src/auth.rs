@@ -697,6 +697,23 @@ impl TokenRequest<'_> {
     pub fn account(&self) -> &str {
         &self.account
     }
+    /// Consume the request while retaining its original account and profile
+    /// for response validation. The adapter must enforce TLS, no redirects,
+    /// and a finite deadline before calling the exchange closure.
+    pub fn exchange_with<R: std::io::Read>(
+        self,
+        exchange: impl FnOnce(&url::Url, &str) -> Result<(u16, Option<String>, R), ()>,
+    ) -> Result<TokenCredentials, ExchangeError> {
+        let profile = self.profile;
+        let form = self.into_form();
+        let (status, media, reader) =
+            exchange(&profile.token, form.as_str()).map_err(|_| ExchangeError::Transport)?;
+        drop(form);
+        let body = read_token_body(status, media.as_deref(), reader)
+            .map_err(ExchangeError::Body)?;
+        profile.parse_credentials(&body).map_err(ExchangeError::Credential)
+    }
+
     pub fn into_form(self) -> Zeroizing<String> {
         let code = Zeroizing::new(form_component(self.code.as_str()));
         let verifier = Zeroizing::new(form_component(self.verifier.as_str()));
@@ -1129,6 +1146,58 @@ mod credential_json_tests {
             r#"{"access_token":"a","token_type":"Bearer","expires_in":1} trailing"#,
         ] {
             assert!(parse_token_credentials(body.as_bytes()).is_err());
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExchangeError {
+    Transport,
+    Body(TokenBodyError),
+    Credential(CredentialError),
+}
+
+#[cfg(test)]
+mod exchange_policy_tests {
+    use super::*;
+
+    #[test]
+    fn exchange_rejects_scope_escalation_and_redirects() {
+        let p = OAuthProfile::new(
+            1,
+            "https://issuer.example".into(),
+            "https://issuer.example/authorize",
+            "https://issuer.example/token",
+            "client".into(),
+            "mail.read".into(),
+            "app://callback".into(),
+        )
+        .unwrap();
+        for (status, scope, valid) in [
+            (200, "mail.read", true),
+            (200, "mail.read admin", false),
+            (307, "mail.read", false),
+        ] {
+            let a = p.start("account-a".into(), 10, 60).unwrap();
+            let callback = format!(
+                "app://callback?state={}&code=test&iss=https%3A%2F%2Fissuer.example",
+                a.bound.state_parameter()
+            );
+            let request = a.accept("account-a", &callback, 11).unwrap();
+            let result = request.exchange_with(|endpoint, form| {
+                assert_eq!(endpoint.as_str(), "https://issuer.example/token");
+                assert!(form.contains("&code=test&"));
+                let body = format!(
+                    r#"{{"access_token":"abc","token_type":"Bearer","expires_in":1,"scope":"{}"}}"#,
+                    scope
+                );
+                Ok((
+                    status,
+                    Some("application/json".into()),
+                    std::io::Cursor::new(body.into_bytes()),
+                ))
+            });
+            assert_eq!(result.is_ok(), valid);
         }
     }
 }
