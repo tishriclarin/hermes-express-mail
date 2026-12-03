@@ -1,5 +1,5 @@
 //! Deterministic test-only provider; never connects to a mailbox.
-use hermes_mail_core::{MailProvider, SubmissionOutcome, DeliveryState, DeliveryEvent};
+use hermes_mail_core::{DeliveryEvent, DeliveryState, MailProvider, SubmissionOutcome};
 use std::collections::{HashSet, VecDeque};
 
 struct MockProvider {
@@ -51,11 +51,17 @@ fn definite_non_submission_can_be_retried() {
     };
     let id = 43;
     let state = DeliveryState::Queued.apply(DeliveryEvent::Begin).unwrap();
-    assert_eq!(provider.submit(&id), SubmissionOutcome::DefinitelyNotSubmitted);
+    assert_eq!(
+        provider.submit(&id),
+        SubmissionOutcome::DefinitelyNotSubmitted
+    );
     let state = state.apply(DeliveryEvent::DefinitelyNotSubmitted).unwrap();
     let state = state.apply(DeliveryEvent::Begin).unwrap();
     assert_eq!(provider.submit(&id), SubmissionOutcome::Accepted);
-    assert_eq!(state.apply(DeliveryEvent::ProviderAccepted), Ok(DeliveryState::Accepted));
+    assert_eq!(
+        state.apply(DeliveryEvent::ProviderAccepted),
+        Ok(DeliveryState::Accepted)
+    );
     assert_eq!(provider.calls, 2);
     assert_eq!(provider.accepted.len(), 1);
 }
