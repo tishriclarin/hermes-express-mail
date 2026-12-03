@@ -630,3 +630,76 @@ mod bearer_syntax_tests {
         assert!(valid_bearer_token("aZ09-._~+/=="));
     }
 }
+
+
+/// Validated credentials; deliberately not Debug, Clone or Serialize.
+pub struct TokenCredentials {
+    pub access_token: Zeroizing<String>,
+    pub refresh_token: Option<Zeroizing<String>>,
+    pub expires_in: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CredentialError { InvalidJson, InvalidCredential }
+
+#[derive(serde::Deserialize)]
+struct WireCredentials {
+    access_token: String,
+    token_type: String,
+    refresh_token: Option<String>,
+    expires_in: u64,
+}
+
+impl Drop for WireCredentials {
+    fn drop(&mut self) {
+        self.access_token.zeroize();
+        if let Some(token) = &mut self.refresh_token { token.zeroize(); }
+    }
+}
+
+/// Narrow bearer profile. Scope authorization must be verified separately
+/// against the account's approved profile before storing or using tokens.
+pub fn parse_token_credentials(body: &[u8]) -> Result<TokenCredentials, CredentialError> {
+    if body.is_empty() || body.len() > MAX_TOKEN_RESPONSE_BYTES {
+        return Err(CredentialError::InvalidJson);
+    }
+    let mut wire: WireCredentials = serde_json::from_slice(body)
+        .map_err(|_| CredentialError::InvalidJson)?;
+    if !wire.token_type.eq_ignore_ascii_case("Bearer")
+        || !valid_bearer_token(&wire.access_token)
+        || wire.expires_in == 0
+        || wire.refresh_token.as_ref().is_some_and(|s| s.is_empty()
+            || s.len() > 16384 || !s.bytes().all(|b| (0x20..=0x7e).contains(&b))) {
+        return Err(CredentialError::InvalidCredential);
+    }
+    Ok(TokenCredentials {
+        access_token: Zeroizing::new(std::mem::take(&mut wire.access_token)),
+        refresh_token: wire.refresh_token.take().map(Zeroizing::new),
+        expires_in: wire.expires_in,
+    })
+}
+
+#[cfg(test)]
+mod credential_json_tests {
+    use super::*;
+    #[test]
+    fn accepts_typed_bearer_response() {
+        let c = parse_token_credentials(br#"{"access_token":"abc","token_type":"bearer","expires_in":3600,"refresh_token":"refresh"}"#).unwrap();
+        assert_eq!(c.access_token.as_str(), "abc");
+        assert_eq!(c.expires_in, 3600);
+    }
+    #[test]
+    fn rejects_invalid_and_duplicate_credentials() {
+        for body in [
+            r#"{"access_token":"a","access_token":"b","token_type":"Bearer","expires_in":1}"#,
+            r#"{"access_token":"a\r\nb","token_type":"Bearer","expires_in":1}"#,
+            r#"{"access_token":"a","token_type":"Basic","expires_in":1}"#,
+            r#"{"access_token":"a","token_type":"Bearer","expires_in":0}"#,
+            r#"{"access_token":"a","token_type":"Bearer","expires_in":"1"}"#,
+            r#"{"access_token":"a","token_type":"Bearer","expires_in":1,"refresh_token":""}"#,
+            r#"{"access_token":"a","token_type":"Bearer","expires_in":1} trailing"#,
+        ] {
+            assert!(parse_token_credentials(body.as_bytes()).is_err());
+        }
+    }
+}
