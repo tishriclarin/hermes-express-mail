@@ -971,27 +971,32 @@ pub enum CredentialError {
 
 #[derive(serde::Deserialize)]
 struct WireCredentials {
-    access_token: String,
+    #[serde(deserialize_with = "deserialize_secret")]
+    access_token: Zeroizing<String>,
     token_type: String,
-    refresh_token: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_secret")]
+    refresh_token: Option<Zeroizing<String>>,
     expires_in: u64,
     #[serde(default, deserialize_with = "deserialize_scope")]
     scope: Option<String>,
+}
+
+fn deserialize_secret<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Zeroizing<String>, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(Zeroizing::new)
+}
+
+fn deserialize_optional_secret<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Zeroizing<String>>, D::Error> {
+    deserialize_secret(deserializer).map(Some)
 }
 
 fn deserialize_scope<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
     <String as serde::Deserialize>::deserialize(deserializer).map(Some)
-}
-
-impl Drop for WireCredentials {
-    fn drop(&mut self) {
-        self.access_token.zeroize();
-        if let Some(token) = &mut self.refresh_token {
-            token.zeroize();
-        }
-    }
 }
 
 /// Validate a bearer response without granting authorization.
@@ -1007,7 +1012,7 @@ fn parse_credentials_with_scope(
     if body.is_empty() || body.len() > MAX_TOKEN_RESPONSE_BYTES {
         return Err(CredentialError::InvalidJson);
     }
-    let mut wire: WireCredentials =
+    let wire: WireCredentials =
         serde_json::from_slice(body).map_err(|_| CredentialError::InvalidJson)?;
     if !wire.token_type.eq_ignore_ascii_case("Bearer")
         || !valid_bearer_token(&wire.access_token)
@@ -1027,8 +1032,8 @@ fn parse_credentials_with_scope(
         }
     }
     Ok(TokenCredentials {
-        access_token: Zeroizing::new(std::mem::take(&mut wire.access_token)),
-        refresh_token: wire.refresh_token.take().map(Zeroizing::new),
+        access_token: wire.access_token,
+        refresh_token: wire.refresh_token,
         expires_in: wire.expires_in,
     })
 }
@@ -1114,6 +1119,8 @@ mod credential_json_tests {
     fn rejects_invalid_and_duplicate_credentials() {
         for body in [
             r#"{"access_token":"a","access_token":"b","token_type":"Bearer","expires_in":1}"#,
+            r#"{"access_token":"a","refresh_token":"r","refresh_token":"s","token_type":"Bearer","expires_in":1}"#,
+            r#"{"access_token":"a","refresh_token":null,"token_type":"Bearer","expires_in":1}"#,
             r#"{"access_token":"a\r\nb","token_type":"Bearer","expires_in":1}"#,
             r#"{"access_token":"a","token_type":"Basic","expires_in":1}"#,
             r#"{"access_token":"a","token_type":"Bearer","expires_in":0}"#,
