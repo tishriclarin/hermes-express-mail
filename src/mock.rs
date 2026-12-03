@@ -60,10 +60,8 @@ mod tests {
 
     #[test]
     fn scripted_ambiguity_blocks_second_submission() {
-        let mut provider = MockProvider::scripted([
-            SubmissionOutcome::Ambiguous,
-            SubmissionOutcome::Accepted,
-        ]);
+        let mut provider =
+            MockProvider::scripted([SubmissionOutcome::Ambiguous, SubmissionOutcome::Accepted]);
         let mut store = Store(DeliveryState::Queued);
         let message = vec![1, 2, 3];
         assert_eq!(
