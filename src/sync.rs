@@ -38,8 +38,7 @@ pub fn commit_page<M, S: SyncStore<M>>(
     if account.trim().is_empty() {
         return Err(SyncError::InvalidAccount);
     }
-    if page.next_cursor.is_empty()
-        || (page.has_more && expected == Some(page.next_cursor.as_str()))
+    if page.next_cursor.is_empty() || (page.has_more && expected == Some(page.next_cursor.as_str()))
     {
         return Err(SyncError::InvalidCursor);
     }
@@ -65,12 +64,7 @@ mod tests {
 
     impl SyncStore<u8> for Store {
         type Error = ();
-        fn apply_page(
-            &mut self,
-            _: &str,
-            _: Option<&str>,
-            _: &ChangePage<u8>,
-        ) -> Result<bool, ()> {
+        fn apply_page(&mut self, _: &str, _: Option<&str>, _: &ChangePage<u8>) -> Result<bool, ()> {
             self.calls += 1;
             if self.fail {
                 Err(())
