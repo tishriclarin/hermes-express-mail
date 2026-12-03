@@ -12,7 +12,16 @@ pub enum Error { Io, Database, Encryption, Invalid }
 impl From<rusqlite::Error> for Error { fn from(_: rusqlite::Error) -> Self { Self::Database } }
 impl From<std::io::Error> for Error { fn from(_: std::io::Error) -> Self { Self::Io } }
 
-pub struct Store { db: Connection, _owner: File, claimed_since_open: bool }
+struct OwnerLock(File);
+impl Drop for OwnerLock {
+    fn drop(&mut self) {
+        // The database is dropped before this guard (including on open errors).
+        // Closing the file remains the fallback if explicit unlock fails.
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
+pub struct Store { db: Connection, _owner: OwnerLock, claimed_since_open: bool }
 impl Store {
     /// All cooperating processes must use the same private directory and lock
     /// inode. Never unlink the lock file. No network filesystem support.
@@ -55,6 +64,10 @@ impl Store {
             }
         }
         FileExt::try_lock_exclusive(&owner)?;
+        // Explicitly unlock on every exit, including failed SQLCipher opens.
+        // A concurrent fork may briefly inherit the file description on Unix;
+        // closing only our descriptor would leave its flock held until exec.
+        let owner = OwnerLock(owner);
         let mut db = Connection::open(dir.join("outbox.db"))?;
         let version: String = db.query_row("PRAGMA cipher_version", [], |r| r.get(0))
             .map_err(|_| Error::Encryption)?;
