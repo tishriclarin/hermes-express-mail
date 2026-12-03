@@ -860,7 +860,7 @@ pub fn read_token_body<R: std::io::Read>(
     let mut body = Zeroizing::new(Vec::with_capacity(MAX_TOKEN_RESPONSE_BYTES + 1));
     reader
         .take((MAX_TOKEN_RESPONSE_BYTES + 1) as u64)
-        .read_to_end(&mut *body)
+        .read_to_end(&mut body)
         .map_err(|_| TokenBodyError::Read)?;
     validate_token_response(status, content_type, body.len()).map_err(TokenBodyError::Policy)?;
     Ok(body)
