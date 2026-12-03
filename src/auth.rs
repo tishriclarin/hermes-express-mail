@@ -613,7 +613,7 @@ impl OAuthProfile {
             || token.origin() != origin
             || authorization == token
             || client_id.is_empty()
-            || scope.is_empty()
+            || scope_set(&scope).is_none()
             || redirect.is_empty()
         {
             return Err(StartError::Invalid);
@@ -966,6 +966,7 @@ pub struct TokenCredentials {
 pub enum CredentialError {
     InvalidJson,
     InvalidCredential,
+    InvalidScope,
 }
 
 #[derive(serde::Deserialize)]
@@ -974,6 +975,14 @@ struct WireCredentials {
     token_type: String,
     refresh_token: Option<String>,
     expires_in: u64,
+    #[serde(default, deserialize_with = "deserialize_scope")]
+    scope: Option<String>,
+}
+
+fn deserialize_scope<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    <String as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 impl Drop for WireCredentials {
@@ -985,9 +994,16 @@ impl Drop for WireCredentials {
     }
 }
 
-/// Narrow bearer profile. Scope authorization must be verified separately
-/// against the account's approved profile before storing or using tokens.
+/// Validate a bearer response without granting authorization.
+/// Production callers must use the profile-bound parser below.
 pub fn parse_token_credentials(body: &[u8]) -> Result<TokenCredentials, CredentialError> {
+    parse_credentials_with_scope(body, None)
+}
+
+fn parse_credentials_with_scope(
+    body: &[u8],
+    approved_scope: Option<&str>,
+) -> Result<TokenCredentials, CredentialError> {
     if body.is_empty() || body.len() > MAX_TOKEN_RESPONSE_BYTES {
         return Err(CredentialError::InvalidJson);
     }
@@ -1002,6 +1018,14 @@ pub fn parse_token_credentials(body: &[u8]) -> Result<TokenCredentials, Credenti
     {
         return Err(CredentialError::InvalidCredential);
     }
+    if let Some(approved) = approved_scope {
+        let approved = scope_set(approved).ok_or(CredentialError::InvalidScope)?;
+        if let Some(granted) = &wire.scope {
+            if scope_set(granted).as_ref() != Some(&approved) {
+                return Err(CredentialError::InvalidScope);
+            }
+        }
+    }
     Ok(TokenCredentials {
         access_token: Zeroizing::new(std::mem::take(&mut wire.access_token)),
         refresh_token: wire.refresh_token.take().map(Zeroizing::new),
@@ -1009,9 +1033,64 @@ pub fn parse_token_credentials(body: &[u8]) -> Result<TokenCredentials, Credenti
     })
 }
 
+/// RFC 6749 scope syntax with a conservative size bound and no duplicates.
+fn scope_set(scope: &str) -> Option<std::collections::BTreeSet<&str>> {
+    if scope.is_empty() || scope.len() > 4096 {
+        return None;
+    }
+    let mut result = std::collections::BTreeSet::new();
+    for token in scope.split(' ') {
+        if token.is_empty()
+            || !token.bytes().all(|b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
+            || !result.insert(token)
+        {
+            return None;
+        }
+    }
+    Some(result)
+}
+
+impl OAuthProfile {
+    /// Require the exact approved scope set. An omitted scope means unchanged
+    /// under RFC 6749 section 5.1; explicit null is rejected.
+    pub fn parse_credentials(&self, body: &[u8]) -> Result<TokenCredentials, CredentialError> {
+        parse_credentials_with_scope(body, Some(&self.scope))
+    }
+}
+
 #[cfg(test)]
 mod credential_json_tests {
     use super::*;
+    #[test]
+    fn enforces_exact_approved_scope() {
+        let p = OAuthProfile::new(
+            1,
+            "https://issuer.example".into(),
+            "https://issuer.example/authorize",
+            "https://issuer.example/token",
+            "client".into(),
+            "mail.read mail.send".into(),
+            "app://callback".into(),
+        )
+        .unwrap();
+        for scope in ["mail.send mail.read", "mail.read mail.send"] {
+            let body = format!(
+                r#"{{"access_token":"abc","token_type":"Bearer","expires_in":1,"scope":"{}"}}"#,
+                scope
+            );
+            assert!(p.parse_credentials(body.as_bytes()).is_ok());
+        }
+        for scope in ["mail.read", "mail.read mail.send admin", "mail.read mail.read", ""] {
+            let body = format!(
+                r#"{{"access_token":"abc","token_type":"Bearer","expires_in":1,"scope":"{}"}}"#,
+                scope
+            );
+            assert!(p.parse_credentials(body.as_bytes()).is_err());
+        }
+        assert!(p.parse_credentials(br#"{"access_token":"abc","token_type":"Bearer","expires_in":1}"#).is_ok());
+        assert!(p.parse_credentials(br#"{"access_token":"abc","token_type":"Bearer","expires_in":1,"scope":null}"#).is_err());
+    }
+
     #[test]
     fn accepts_typed_bearer_response() {
         let c = parse_token_credentials(br#"{"access_token":"abc","token_type":"bearer","expires_in":3600,"refresh_token":"refresh"}"#).unwrap();
