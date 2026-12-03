@@ -609,3 +609,24 @@ mod token_body_tests {
         assert!(matches!(read_token_body(200, Some("application/json"), Broken), Err(TokenBodyError::Read)));
     }
 }
+
+/** Conservative bearer credential syntax (RFC 6750). Padding is trailing only. */
+pub fn valid_bearer_token(value: &str) -> bool {
+    if value.is_empty() || value.len() > 16384 { return false; }
+    let core = value.trim_end_matches('=');
+    !core.is_empty() && core.bytes().all(|b| b.is_ascii_alphanumeric()
+        || matches!(b, b'-' | b'.' | b'_' | b'~' | b'+' | b'/'))
+}
+
+#[cfg(test)]
+mod bearer_syntax_tests {
+    use super::*;
+    #[test]
+    fn rejects_header_injection_and_invalid_padding() {
+        for token in ["", "a b", "a\r\nb", "a=b", "==", "é", "a:b", "a\0b"] {
+            assert!(!valid_bearer_token(token));
+        }
+        assert!(!valid_bearer_token(&"a".repeat(16385)));
+        assert!(valid_bearer_token("aZ09-._~+/=="));
+    }
+}
