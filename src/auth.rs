@@ -1054,6 +1054,7 @@ fn parse_credentials_with_scope(
     if !wire.token_type.eq_ignore_ascii_case("Bearer")
         || !valid_bearer_token(&wire.access_token)
         || wire.expires_in == 0
+        || wire.expires_in > 31_536_000
         || wire.refresh_token.as_ref().is_some_and(|s| {
             s.is_empty() || s.len() > 16384 || !s.bytes().all(|b| (0x20..=0x7e).contains(&b))
         })
@@ -1161,6 +1162,8 @@ mod credential_json_tests {
             r#"{"access_token":"a\r\nb","token_type":"Bearer","expires_in":1}"#,
             r#"{"access_token":"a","token_type":"Basic","expires_in":1}"#,
             r#"{"access_token":"a","token_type":"Bearer","expires_in":0}"#,
+            r#"{"access_token":"a","token_type":"Bearer","expires_in":31536001}"#,
+            r#"{"access_token":"a","token_type":"Bearer","expires_in":18446744073709551615}"#,
             r#"{"access_token":"a","token_type":"Bearer","expires_in":"1"}"#,
             r#"{"access_token":"a","token_type":"Bearer","expires_in":1,"refresh_token":""}"#,
             r#"{"access_token":"a","token_type":"Bearer","expires_in":1} trailing"#,
