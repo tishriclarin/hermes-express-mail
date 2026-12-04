@@ -1278,6 +1278,22 @@ pub struct BoundTokenCredentials {
 }
 
 impl BoundTokenCredentials {
+    /// Release credentials only if the account, profile and lifetime are valid.
+    /// Times are monotonic seconds from the same clock; never persist the deadline.
+    pub fn into_current_credentials_for(
+        self,
+        account: &str,
+        profile_version: u64,
+        issuer: &str,
+        exchange_started: u64,
+        now: u64,
+        maximum_lifetime: u64,
+    ) -> Option<(TokenCredentials, u64)> {
+        let credentials = self.into_credentials_for(account, profile_version, issuer)?;
+        let deadline = credentials.checked_expiration(exchange_started, now, maximum_lifetime)?;
+        Some((credentials, deadline))
+    }
+
     pub fn into_credentials_for(
         self,
         account: &str,
@@ -1297,6 +1313,41 @@ impl BoundTokenCredentials {
 #[cfg(test)]
 mod bound_credentials_tests {
     use super::*;
+
+    #[test]
+    fn current_credentials_require_valid_binding_and_deadline() {
+        for (account, now, maximum, expected) in [
+            ("a", 11, 60, Some(70)),
+            ("b", 11, 60, None),
+            ("a", 70, 60, None),
+            ("a", 9, 60, None),
+            ("a", 11, 59, None),
+        ] {
+            let bound = BoundTokenCredentials {
+                account: "a".into(),
+                profile_version: 3,
+                issuer: "https://issuer.example".into(),
+                credentials: TokenCredentials {
+                    access_token: Zeroizing::new("abc".into()),
+                    refresh_token: None,
+                    expires_in: 60,
+                },
+            };
+            assert_eq!(
+                bound
+                    .into_current_credentials_for(
+                        account,
+                        3,
+                        "https://issuer.example",
+                        10,
+                        now,
+                        maximum,
+                    )
+                    .map(|(_, deadline)| deadline),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn credentials_cannot_be_released_for_another_account_or_profile() {
