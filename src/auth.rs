@@ -906,14 +906,21 @@ pub fn read_token_body<R: std::io::Read>(
     content_type: Option<&str>,
     reader: R,
 ) -> Result<Zeroizing<Vec<u8>>, TokenBodyError> {
-    use std::io::Read;
     validate_token_response(status, content_type, 1).map_err(TokenBodyError::Policy)?;
-    let mut body = Zeroizing::new(Vec::with_capacity(MAX_TOKEN_RESPONSE_BYTES + 1));
-    reader
-        .take((MAX_TOKEN_RESPONSE_BYTES + 1) as u64)
-        .read_to_end(&mut body)
-        .map_err(|_| TokenBodyError::Read)?;
-    validate_token_response(status, content_type, body.len()).map_err(TokenBodyError::Policy)?;
+    let mut reader = reader;
+    let mut body = Zeroizing::new(vec![0; MAX_TOKEN_RESPONSE_BYTES + 1]);
+    let mut used = 0;
+    while used < body.len() {
+        match reader.read(&mut body[used..]) {
+            Ok(0) => break,
+            Ok(n) if n <= body.len() - used => used += n,
+            Ok(_) => return Err(TokenBodyError::Read),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(TokenBodyError::Read),
+        }
+    }
+    validate_token_response(status, content_type, used).map_err(TokenBodyError::Policy)?;
+    body.truncate(used);
     Ok(body)
 }
 
@@ -948,6 +955,18 @@ mod token_body_tests {
             read_token_body(200, Some("application/json"), io::empty()),
             Err(TokenBodyError::Policy(TokenResponseError::Empty))
         ));
+    }
+    #[test]
+    fn fragmented_response_preserves_bytes() {
+        struct Fragmented<'a>(&'a [u8]);
+        impl Read for Fragmented<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let limit = buf.len().min(1);
+                self.0.read(&mut buf[..limit])
+            }
+        }
+        let body = read_token_body(200, Some("application/json"), Fragmented(b"abc")).unwrap();
+        assert_eq!(body.as_slice(), b"abc");
     }
     struct NeverRead;
     impl Read for NeverRead {
