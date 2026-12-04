@@ -716,6 +716,19 @@ impl TokenRequest<'_> {
             .map_err(ExchangeError::Credential)
     }
 
+    /// Exchange and retain the account and profile identity alongside credentials.
+    /// Storage callers must additionally validate the currently active profile.
+    pub fn exchange_bound<R: std::io::Read>(
+        self,
+        exchange: impl FnOnce(&url::Url, &str) -> Result<(u16, Option<String>, R), ()>,
+    ) -> Result<BoundTokenCredentials, ExchangeError> {
+        let account = self.account.clone();
+        let profile_version = self.profile.version;
+        let issuer = self.profile.issuer.clone();
+        let credentials = self.exchange_with(exchange)?;
+        Ok(BoundTokenCredentials { account, profile_version, issuer, credentials })
+    }
+
     pub fn into_form(self) -> Zeroizing<String> {
         let code = Zeroizing::new(form_component(self.code.as_str()));
         let verifier = Zeroizing::new(form_component(self.verifier.as_str()));
@@ -1200,6 +1213,54 @@ mod exchange_policy_tests {
                 ))
             });
             assert_eq!(result.is_ok(), valid);
+        }
+    }
+}
+
+ 
+/// Credentials retain their originating account and profile metadata.
+/// No Debug, Clone or serialization; persistence must use secure storage.
+pub struct BoundTokenCredentials {
+    account: String,
+    profile_version: u64,
+    issuer: String,
+    credentials: TokenCredentials,
+}
+
+impl BoundTokenCredentials {
+    pub fn into_credentials_for(
+        self, account: &str, profile_version: u64, issuer: &str,
+    ) -> Option<TokenCredentials> {
+        if self.account != account || self.profile_version != profile_version || self.issuer != issuer {
+            return None;
+        }
+        Some(self.credentials)
+    }
+}
+
+#[cfg(test)]
+mod bound_credentials_tests {
+    use super::*;
+
+    #[test]
+    fn credentials_cannot_be_released_for_another_account_or_profile() {
+        let p = OAuthProfile::new(
+            3, "https://issuer.example".into(),
+            "https://issuer.example/authorize", "https://issuer.example/token",
+            "client".into(), "mail.read".into(), "app://callback".into(),
+        ).unwrap();
+        for (account, version, issuer, valid) in [
+            ("a", 3, "https://issuer.example", true),
+            ("b", 3, "https://issuer.example", false),
+            ("a", 4, "https://issuer.example", false),
+            ("a", 3, "https://other.example", false),
+        ] {
+            let a = p.start("a".into(), 10, 60).unwrap();
+            let callback = format!("app://callback?state={}&code=test&iss=https%3A%2F%2Fissuer.example", a.bound.state_parameter());
+            let bound = a.accept("a", &callback, 11).unwrap()
+                .exchange_bound(|_, _| Ok((200, Some("application/json".into()),
+                    &br#"{"access_token":"abc","token_type":"Bearer","expires_in":1}"#[..]))).unwrap();
+            assert_eq!(bound.into_credentials_for(account, version, issuer).is_some(), valid);
         }
     }
 }
