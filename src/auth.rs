@@ -426,7 +426,7 @@ mod tests {
 /// Encode an OAuth form component without allowing parameter injection.
 fn form_component(value: &str) -> String {
     use std::fmt::Write;
-    let mut out = String::new();
+    let mut out = String::with_capacity(value.len().saturating_mul(3));
     for b in value.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
@@ -737,13 +737,27 @@ impl TokenRequest<'_> {
     pub fn into_form(self) -> Zeroizing<String> {
         let code = Zeroizing::new(form_component(self.code.as_str()));
         let verifier = Zeroizing::new(form_component(self.verifier.as_str()));
-        Zeroizing::new(format!(
-            "grant_type=authorization_code&client_id={}&redirect_uri={}&code={}&code_verifier={}",
-            form_component(&self.profile.client_id),
-            form_component(&self.profile.redirect),
-            code.as_str(),
-            verifier.as_str()
-        ))
+        let client = form_component(&self.profile.client_id);
+        let redirect = form_component(&self.profile.redirect);
+        let prefix = "grant_type=authorization_code&client_id=";
+        let capacity = prefix.len()
+            + client.len()
+            + "&redirect_uri=".len()
+            + redirect.len()
+            + "&code=".len()
+            + code.len()
+            + "&code_verifier=".len()
+            + verifier.len();
+        let mut form = Zeroizing::new(String::with_capacity(capacity));
+        form.push_str(prefix);
+        form.push_str(&client);
+        form.push_str("&redirect_uri=");
+        form.push_str(&redirect);
+        form.push_str("&code=");
+        form.push_str(code.as_str());
+        form.push_str("&code_verifier=");
+        form.push_str(verifier.as_str());
+        form
     }
 }
 
