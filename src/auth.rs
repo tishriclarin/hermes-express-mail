@@ -999,6 +999,49 @@ pub struct TokenCredentials {
     pub expires_in: u64,
 }
 
+impl TokenCredentials {
+    /// Compute an absolute monotonic deadline from the exchange start,
+    /// not receipt time. Reject overflow, invalid policy and expired tokens.
+    pub fn checked_expiration(
+        &self,
+        exchange_started: u64,
+        now: u64,
+        maximum_lifetime: u64,
+    ) -> Option<u64> {
+        if maximum_lifetime == 0
+            || self.expires_in == 0
+            || self.expires_in > maximum_lifetime
+            || now < exchange_started
+        {
+            return None;
+        }
+        let deadline = exchange_started.checked_add(self.expires_in)?;
+        (now < deadline).then_some(deadline)
+    }
+}
+
+#[cfg(test)]
+mod credential_expiration_tests {
+    use super::*;
+
+    #[test]
+    fn deadline_rejects_overflow_expiry_and_policy_mismatch() {
+        let credentials = parse_token_credentials(
+            br#"{"access_token":"abc","token_type":"Bearer","expires_in":60}"#,
+        )
+        .unwrap();
+        assert_eq!(credentials.checked_expiration(10, 11, 60), Some(70));
+        assert_eq!(credentials.checked_expiration(10, 70, 60), None);
+        assert_eq!(credentials.checked_expiration(10, 9, 60), None);
+        assert_eq!(credentials.checked_expiration(10, 11, 59), None);
+        assert_eq!(credentials.checked_expiration(10, 11, 0), None);
+        assert_eq!(
+            credentials.checked_expiration(u64::MAX - 1, u64::MAX, 60),
+            None
+        );
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum CredentialError {
     InvalidJson,
