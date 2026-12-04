@@ -59,10 +59,12 @@ impl PendingAuthorization {
             return Err(CallbackError::Consumed);
         }
         self.consumed = true;
+        let expected_state = Zeroizing::new(self.state);
+        self.state.zeroize();
         if now < self.issued_at || now >= self.expires_at {
             return Err(CallbackError::Expired);
         }
-        if account != self.account || !bool::from(self.state.ct_eq(state)) {
+        if account != self.account || !bool::from(expected_state.ct_eq(state)) {
             return Err(CallbackError::InvalidState);
         }
         if code.is_empty() || code.len() > 8192 || code.chars().any(char::is_control) {
@@ -424,6 +426,18 @@ mod tests {
             p.accept("a", &[7; 32], "code", 99),
             Err(CallbackError::Consumed)
         );
+    }
+    #[test]
+    fn consumed_callback_clears_retained_state() {
+        for now in [99, 100] {
+            let mut p = pending();
+            let _ = p.accept("a", &[7; 32], "code", now);
+            assert_eq!(p.state, [0; 32]);
+            assert_eq!(
+                p.accept("a", &[7; 32], "code", now),
+                Err(CallbackError::Consumed)
+            );
+        }
     }
     #[test]
     fn rejects_cross_account_and_wrong_state() {
