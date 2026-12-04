@@ -60,3 +60,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 
 
 2026-12-04 — H11/A09: account/issuer/profile-version bound OAuth credential handoff and synthetic mismatch regression added (c83aea6). Source committed; compilation and CI pending. Existing unbound exchange remains for compatibility; production callers must use bound handoff and enforce unique profile revisions. HTTPS transport, secure storage and authorized OX verification remain pending.
+
+2026-12-04 — H11/A09: all four push workflows passed at 52cbc7f. Opt-in reqwest 0.12 Rustls blocking HTTPS token adapter committed (a299152): HTTPS-only, no redirects or proxies, 10-second connect and 30-second request timeout, duplicate Content-Type rejection, existing bounded body parser and account-bound credential handoff. Feature compilation and TLS integration tests pending; request body copy is not guaranteed zeroized, dependency lock and platform trust behavior require review. No live OX access. Production activation remains gated.
