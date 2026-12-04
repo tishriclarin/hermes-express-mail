@@ -1436,6 +1436,13 @@ pub fn exchange_native_https(
             .body(form.to_owned())
             .send()
             .map_err(|_| ())?;
+        // Reject oversized declared bodies before allocating or reading them.
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_TOKEN_RESPONSE_BYTES as u64)
+        {
+            return Err(());
+        }
         let mut types = response.headers().get_all(CONTENT_TYPE).iter();
         let media = types
             .next()
