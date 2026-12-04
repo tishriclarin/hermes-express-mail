@@ -1295,3 +1295,42 @@ mod bound_credentials_tests {
         }
     }
 }
+
+/// Native HTTPS token exchange. No redirects, proxies, or automatic decompression.
+/// The request is consumed even on failure; restart authorization rather than retrying.
+#[cfg(feature = "native-https")]
+pub fn exchange_native_https(
+    request: TokenRequest<'_>,
+) -> Result<BoundTokenCredentials, ExchangeError> {
+    use reqwest::blocking::Client;
+    use reqwest::header::{ACCEPT, CONTENT_TYPE};
+    use std::time::Duration;
+
+    let client = Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|_| ExchangeError::Transport)?;
+
+    request.exchange_bound(|endpoint, form| {
+        let response = client
+            .post(endpoint.clone())
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(ACCEPT, "application/json")
+            .body(form.to_owned())
+            .send()
+            .map_err(|_| ())?;
+        let mut types = response.headers().get_all(CONTENT_TYPE).iter();
+        let media = types
+            .next()
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        if types.next().is_some() {
+            return Err(());
+        }
+        Ok((response.status().as_u16(), media, response))
+    })
+}
