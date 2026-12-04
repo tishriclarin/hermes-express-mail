@@ -296,7 +296,10 @@ mod tests {
     fn generated_attempt_rejects_clock_regression() {
         let a = OAuthAttempt::start("a".into(), 10, 60).unwrap();
         let state = a.state_parameter();
-        assert!(matches!(a.accept("a", &state, "code", 9), Err(CallbackError::Expired)));
+        assert!(matches!(
+            a.accept("a", &state, "code", 9),
+            Err(CallbackError::Expired)
+        ));
     }
     #[test]
     fn generated_attempt_rejects_wrong_account_and_expiry() {
