@@ -17,6 +17,7 @@ pub struct PendingAuthorization {
     account: String,
     state: [u8; 32],
     expires_at: u64,
+    issued_at: u64,
     consumed: bool,
 }
 
@@ -30,6 +31,7 @@ impl PendingAuthorization {
             account,
             state,
             expires_at,
+            issued_at: 0,
             consumed: false,
         })
     }
@@ -47,7 +49,7 @@ impl PendingAuthorization {
             return Err(CallbackError::Consumed);
         }
         self.consumed = true;
-        if now >= self.expires_at {
+        if now < self.issued_at || now >= self.expires_at {
             return Err(CallbackError::Expired);
         }
         if account != self.account || !bool::from(self.state.ct_eq(state)) {
@@ -91,8 +93,9 @@ impl OAuthAttempt {
         if entropy.iter().all(|b| *b == 0) {
             return Err(StartError::Entropy);
         }
-        let pending =
+        let mut pending =
             PendingAuthorization::new(account, *state, expires).ok_or(StartError::Invalid)?;
+        pending.issued_at = now;
         let verifier = Zeroizing::new(URL_SAFE_NO_PAD.encode(&entropy[..]));
         Ok(Self { pending, verifier })
     }
@@ -288,6 +291,12 @@ mod tests {
         let verifier = a.accept("a", &state, "code", 11).unwrap();
         assert_eq!(verifier.len(), 43);
         assert_eq!(s256(verifier.as_str()), challenge);
+    }
+    #[test]
+    fn generated_attempt_rejects_clock_regression() {
+        let a = OAuthAttempt::start("a".into(), 10, 60).unwrap();
+        let state = a.state_parameter();
+        assert!(matches!(a.accept("a", &state, "code", 9), Err(CallbackError::Expired)));
     }
     #[test]
     fn generated_attempt_rejects_wrong_account_and_expiry() {
