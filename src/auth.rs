@@ -429,9 +429,15 @@ mod tests {
     }
     #[test]
     fn consumed_callback_clears_retained_state() {
-        for now in [99, 100] {
+        for (account, state, code, now) in [
+            ("a", [7; 32], "code", 99),
+            ("a", [7; 32], "code", 100),
+            ("b", [7; 32], "code", 99),
+            ("a", [8; 32], "code", 99),
+            ("a", [7; 32], "", 99),
+        ] {
             let mut p = pending();
-            let _ = p.accept("a", &[7; 32], "code", now);
+            let _ = p.accept(account, &state, code, now);
             assert_eq!(p.state, [0; 32]);
             assert_eq!(
                 p.accept("a", &[7; 32], "code", now),
