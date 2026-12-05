@@ -179,9 +179,11 @@ fn valid_redirect(raw: &str) -> bool {
     }
     match uri.scheme() {
         "https" => uri.host_str().is_some(),
-        "http" => matches!(uri.host_str(), Some("127.0.0.1" | "[::1]"))
-            && (raw.starts_with("http://127.0.0.1:") || raw.starts_with("http://[::1]:"))
-            && uri.port().is_some(),
+        "http" => {
+            matches!(uri.host_str(), Some("127.0.0.1" | "[::1]"))
+                && (raw.starts_with("http://127.0.0.1:") || raw.starts_with("http://[::1]:"))
+                && uri.port().is_some()
+        }
         // Only the Hermes reverse-domain scheme is permitted for native callbacks.
         "solutions.visualsec.hermes" => raw == "solutions.visualsec.hermes:/callback",
         #[cfg(test)]
