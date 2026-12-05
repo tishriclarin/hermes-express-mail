@@ -514,7 +514,7 @@ impl BoundAuthorization {
             || !scope.bytes().all(|b| {
                 b == 0x20 || b == 0x21 || (0x23..=0x5b).contains(&b) || (0x5d..=0x7e).contains(&b)
             })
-            || scope.split(' ').any(str::is_empty)
+            || scope_set(scope).is_none()
         {
             return Err(StartError::Invalid);
         }
@@ -549,6 +549,9 @@ mod authorization_query_tests {
         assert!(!q.contains("code_verifier"));
         assert!(a
             .authorization_query("client", "mail.read  mail.send")
+            .is_err());
+        assert!(a
+            .authorization_query("client", "mail.read mail.read")
             .is_err());
         assert!(a
             .authorization_query("client", "mail.read\nmail.send")
