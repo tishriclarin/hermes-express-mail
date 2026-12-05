@@ -34,7 +34,11 @@ impl PendingAuthorization {
         issued_at: u64,
         expires_at: u64,
     ) -> Option<Self> {
-        if account.is_empty() || state.iter().all(|b| *b == 0) || expires_at <= issued_at {
+        if account.is_empty()
+            || state.iter().all(|b| *b == 0)
+            || expires_at <= issued_at
+            || expires_at - issued_at > 600
+        {
             return None;
         }
         Some(Self {
@@ -409,6 +413,8 @@ mod tests {
     fn explicit_pending_window_rejects_invalid_bounds_and_regression() {
         assert!(PendingAuthorization::new_at("a".into(), [7; 32], 10, 10).is_none());
         assert!(PendingAuthorization::new_at("a".into(), [7; 32], 10, 9).is_none());
+        assert!(PendingAuthorization::new_at("a".into(), [7; 32], 10, 611).is_none());
+        assert!(PendingAuthorization::new_at("a".into(), [7; 32], 10, 610).is_some());
         let mut p = PendingAuthorization::new_at("a".into(), [7; 32], 10, 20).unwrap();
         assert_eq!(
             p.accept("a", &[7; 32], "code", 9),
