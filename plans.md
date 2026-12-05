@@ -66,3 +66,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-04 — H11/A09: all four push workflows passed at fdd2ab4; Rust core workflow includes all-feature Clippy and tests, including native-https compilation. Explicit TLS 1.2 minimum added at b2329f1; fresh CI pending. No live TLS fault tests or authorized OX verification yet. TLS 1.3 remains permitted; older versions rejected by policy. Production activation remains gated.
 
 2026-12-04 — H11/A09: all four push workflows passed at c2e7b8f. Explicit reqwest retry prohibition added at 19e78e2 to prevent automatic replay of single-use authorization code requests. New revision compilation and fault testing pending; reqwest resolved version must expose retry API. No live provider access. OS secure storage and authorized OX/device verification remain open.
+
+2026-12-05 — H11/A09: authorization query state temporary wrapped in Zeroizing<String> (126508f). Existing query encoding and PKCE behavior preserved; compilation and CI pending. URL parser and browser copies remain outside this protection. Authorized OX interoperability, native secure storage and device verification remain open.
