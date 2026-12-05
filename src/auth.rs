@@ -512,10 +512,11 @@ impl BoundAuthorization {
         {
             return Err(StartError::Invalid);
         }
+        let state = Zeroizing::new(self.state_parameter());
         Ok(Zeroizing::new(format!(
             "response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
             form_component(client_id), form_component(&self.redirect), form_component(scope),
-            self.state_parameter(), self.challenge()
+            state.as_str(), self.challenge()
         )))
     }
 }
