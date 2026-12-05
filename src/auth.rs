@@ -170,7 +170,11 @@ fn valid_redirect(raw: &str) -> bool {
     let Ok(uri) = url::Url::parse(raw) else {
         return false;
     };
-    if !uri.username().is_empty() || uri.password().is_some() || uri.cannot_be_a_base() {
+    if !uri.username().is_empty()
+        || uri.password().is_some()
+        || uri.cannot_be_a_base()
+        || uri.port() == Some(0)
+    {
         return false;
     }
     match uri.scheme() {
@@ -188,6 +192,8 @@ fn redirect_structure_is_validated() {
         "relative",
         "https://user@example.com/callback",
         "http://example.com/callback",
+        "http://127.0.0.1:0/callback",
+        "https://example.com:0/callback",
         "file:///tmp/callback",
         "app://callback?x=1",
         "app://callback#fragment",
