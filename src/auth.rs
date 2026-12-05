@@ -157,6 +157,54 @@ pub struct BoundAuthorization {
     issuer: String,
 }
 
+// Reject ambiguous callback bases before storing a profile or starting OAuth.
+// Platform registration and ownership checks remain mandatory.
+fn valid_redirect(raw: &str) -> bool {
+    if raw.is_empty()
+        || raw.len() > 4096
+        || raw.contains(['?', '#', '\\'])
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    let Ok(uri) = url::Url::parse(raw) else {
+        return false;
+    };
+    if !uri.username().is_empty() || uri.password().is_some() || uri.cannot_be_a_base() {
+        return false;
+    }
+    match uri.scheme() {
+        "https" => uri.host_str().is_some(),
+        "http" => matches!(uri.host_str(), Some("127.0.0.1" | "[::1]")),
+        "file" | "ftp" | "ws" | "wss" => false,
+        _ => uri.host_str().is_some() || uri.path().starts_with('/'),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn redirect_structure_is_validated() {
+    for raw in [
+        "relative",
+        "https://user@example.com/callback",
+        "http://example.com/callback",
+        "file:///tmp/callback",
+        "app://callback?x=1",
+        "app://callback#fragment",
+        "javascript:alert(1)",
+    ] {
+        assert!(!valid_redirect(raw), "{raw}");
+    }
+    for raw in [
+        "app://callback",
+        "com.example.app:/callback",
+        "https://example.com/callback",
+        "http://127.0.0.1:12345/callback",
+    ] {
+        assert!(valid_redirect(raw), "{raw}");
+    }
+}
+
 impl BoundAuthorization {
     pub fn new(
         attempt: OAuthAttempt,
@@ -164,15 +212,10 @@ impl BoundAuthorization {
         issuer: String,
     ) -> Result<Self, StartError> {
         if crate::provider_endpoint::endpoint(&issuer).is_err()
-            || redirect.is_empty()
-            || issuer.is_empty()
-            || redirect.contains('?')
-            || redirect.contains('#')
+            || !valid_redirect(&redirect)
             || issuer.contains('?')
             || issuer.contains('#')
-            || redirect.chars().any(char::is_whitespace)
             || issuer.chars().any(char::is_whitespace)
-            || redirect.chars().any(char::is_control)
             || issuer.chars().any(char::is_control)
         {
             return Err(StartError::Invalid);
@@ -674,8 +717,10 @@ impl OAuthProfile {
             || token.origin() != origin
             || authorization == token
             || client_id.is_empty()
+            || client_id.len() > 1024
+            || client_id.chars().any(char::is_control)
             || scope_set(&scope).is_none()
-            || redirect.is_empty()
+            || !valid_redirect(&redirect)
         {
             return Err(StartError::Invalid);
         }
