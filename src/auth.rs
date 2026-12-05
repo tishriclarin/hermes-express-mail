@@ -179,7 +179,9 @@ fn valid_redirect(raw: &str) -> bool {
     }
     match uri.scheme() {
         "https" => uri.host_str().is_some(),
-        "http" => matches!(uri.host_str(), Some("127.0.0.1" | "[::1]")),
+        "http" => matches!(uri.host_str(), Some("127.0.0.1" | "[::1]"))
+            && (raw.starts_with("http://127.0.0.1:") || raw.starts_with("http://[::1]:"))
+            && uri.port().is_some(),
         // Only the Hermes reverse-domain scheme is permitted for native callbacks.
         "solutions.visualsec.hermes" => raw == "solutions.visualsec.hermes:/callback",
         #[cfg(test)]
@@ -196,6 +198,10 @@ fn redirect_structure_is_validated() {
         "https://user@example.com/callback",
         "http://example.com/callback",
         "http://127.0.0.1:0/callback",
+        "http://127.1:12345/callback",
+        "http://2130706433:12345/callback",
+        "http://127.0.0.1/callback",
+        "http://127.0.0.1:80/callback",
         "https://example.com:0/callback",
         "file:///tmp/callback",
         "app://callback?x=1",
@@ -215,6 +221,7 @@ fn redirect_structure_is_validated() {
         "solutions.visualsec.hermes:/callback",
         "https://example.com/callback",
         "http://127.0.0.1:12345/callback",
+        "http://[::1]:12345/callback",
     ] {
         assert!(valid_redirect(raw), "{raw}");
     }
