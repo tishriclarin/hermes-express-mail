@@ -1433,7 +1433,8 @@ impl BoundTokenCredentials {
         Some((credentials, deadline))
     }
 
-    pub fn into_credentials_for(
+    // Internal binding check; public callers must also validate expiration.
+    fn into_credentials_for(
         self,
         account: &str,
         profile_version: u64,
