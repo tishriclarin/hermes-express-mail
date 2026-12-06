@@ -78,7 +78,7 @@ pub fn export_exclusive<R: std::io::Read>(
     expected_size: u64,
     limit: u64,
 ) -> std::io::Result<std::path::PathBuf> {
-    use std::io::{Error, ErrorKind, Read, Write};
+    use std::io::{Error, ErrorKind, Write};
     if expected_size > limit || expected_size == u64::MAX {
         return Err(Error::new(ErrorKind::InvalidInput, "attachment size"));
     }
@@ -94,7 +94,10 @@ pub fn export_exclusive<R: std::io::Read>(
     let copied = std::io::copy(&mut (&mut reader).take(expected_size), &mut file)?;
     let mut extra = [0u8; 1];
     if copied != expected_size || reader.read(&mut extra)? != 0 {
-        return Err(Error::new(ErrorKind::InvalidData, "attachment size mismatch"));
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "attachment size mismatch",
+        ));
     }
     file.flush()?;
     file.sync_all()?;
