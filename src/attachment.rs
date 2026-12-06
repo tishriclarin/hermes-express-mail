@@ -34,7 +34,15 @@ pub fn read_preview<R: std::io::Read>(
     if bytes.len() as u64 != declared_size || bytes.len() as u64 > limit {
         return None;
     }
-    String::from_utf8(bytes).ok()
+    let text = String::from_utf8(bytes).ok()?;
+    // Reject terminal escape sequences and invisible direction overrides.
+    if text.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    }) {
+        return None;
+    }
+    Some(text)
 }
 
 /// Return a conservative display/export name. Never use this as a unique
@@ -88,6 +96,21 @@ mod tests {
         assert_eq!(read_preview(&b"hi"[..], "text/plain", 5, 5), None);
         assert_eq!(read_preview(&[255u8][..], "text/plain", 1, 5), None);
         assert_eq!(read_preview(&b"hi"[..], "text/html", 2, 5), None);
+    }
+
+    #[test]
+    fn preview_rejects_control_and_direction_overrides() {
+        for text in ["a\u{001b}[31m", "a\u{0000}", "a\u{202e}exe", "a\u{2067}b"] {
+            assert_eq!(
+                read_preview(text.as_bytes(), "text/plain", text.len() as u64, 100),
+                None
+            );
+        }
+        let text = "hello\nworld\t!";
+        assert_eq!(
+            read_preview(text.as_bytes(), "text/plain", text.len() as u64, 100),
+            Some(text.into())
+        );
     }
 
     #[test]
