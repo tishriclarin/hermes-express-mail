@@ -193,6 +193,30 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn export_rejects_destination_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-link-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("target");
+        std::fs::write(&target, b"original").unwrap();
+        let destination = dir.join(safe_name("x.txt"));
+        symlink(&target, &destination).unwrap();
+        assert!(export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        assert_eq!(std::fs::read_link(&destination).unwrap(), target);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn export_retries_interrupted_eof_probe() {
         struct InterruptedEof(bool);
