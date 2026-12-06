@@ -94,7 +94,13 @@ pub fn export_exclusive<R: std::io::Read>(
     let mut bounded = std::io::Read::take(&mut reader, expected_size);
     let copied = std::io::copy(&mut bounded, &mut file)?;
     let mut extra = [0u8; 1];
-    if copied != expected_size || reader.read(&mut extra)? != 0 {
+    let trailing = loop {
+        match reader.read(&mut extra) {
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            result => break result?,
+        }
+    };
+    if copied != expected_size || trailing != 0 {
         return Err(Error::new(
             ErrorKind::InvalidData,
             "attachment size mismatch",
@@ -167,6 +173,33 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), b"abc");
         assert!(export_exclusive(&b"abcd"[..], &dir, "y.txt", 3, 3).is_err());
         assert!(export_exclusive(&b"a"[..], &dir, "z.txt", 3, 3).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn export_retries_interrupted_eof_probe() {
+        struct InterruptedEof(bool);
+        impl std::io::Read for InterruptedEof {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 {
+                    Ok(0)
+                } else {
+                    self.0 = true;
+                    Err(std::io::ErrorKind::Interrupted.into())
+                }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-eof-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = export_exclusive(InterruptedEof(false), &dir, "empty", 0, 0).unwrap();
+        assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
