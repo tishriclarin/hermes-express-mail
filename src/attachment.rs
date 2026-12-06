@@ -15,6 +15,28 @@ pub fn presentation(content_type: &str, size: u64, limit: u64) -> Presentation {
     }
 }
 
+/// Read an inert preview with a hard cap on actual decoded bytes, not metadata.
+/// Invalid UTF-8, oversized bodies and read failures are never previewed.
+/// The caller must still render the returned text without markup or links.
+pub fn read_preview<R: std::io::Read>(
+    reader: R,
+    content_type: &str,
+    declared_size: u64,
+    limit: u64,
+) -> Option<String> {
+    use std::io::Read;
+    let limit = limit.min(256 * 1024);
+    if presentation(content_type, declared_size, limit) != Presentation::PlainText {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 != declared_size || bytes.len() as u64 > limit {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 /// Return a conservative display/export name. Never use this as a unique
 /// storage key; export must use exclusive creation and explicit user consent.
 pub fn safe_name(input: &str) -> String {
@@ -54,6 +76,18 @@ mod tests {
             presentation("TEXT/PLAIN", 100, 100),
             Presentation::PlainText
         );
+    }
+
+    #[test]
+    fn preview_checks_actual_body() {
+        assert_eq!(
+            read_preview(&b"hello"[..], "text/plain", 5, 5),
+            Some("hello".into())
+        );
+        assert_eq!(read_preview(&b"hello!"[..], "text/plain", 5, 5), None);
+        assert_eq!(read_preview(&b"hi"[..], "text/plain", 5, 5), None);
+        assert_eq!(read_preview(&[255u8][..], "text/plain", 1, 5), None);
+        assert_eq!(read_preview(&b"hi"[..], "text/html", 2, 5), None);
     }
 
     #[test]
