@@ -69,8 +69,9 @@ pub fn safe_name(input: &str) -> String {
 
 /// Export only to a caller-selected trusted private directory, after explicit
 /// user consent. Never overwrite an existing file or follow a final symlink.
-/// On failure a partial file may remain; callers must report it, not retry
-/// silently. This is not a substitute for platform directory-handle security.
+/// Stage and validate before publishing with a no-overwrite hard link.
+/// Requires a trusted directory and hard-link support; crash remnants may remain.
+/// This is not a substitute for platform directory-handle security.
 pub fn export_exclusive<R: std::io::Read>(
     mut reader: R,
     directory: &std::path::Path,
@@ -90,24 +91,40 @@ pub fn export_exclusive<R: std::io::Read>(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(&path)?;
-    let mut bounded = std::io::Read::take(&mut reader, expected_size);
-    let copied = std::io::copy(&mut bounded, &mut file)?;
-    let mut extra = [0u8; 1];
-    let trailing = loop {
-        match reader.read(&mut extra) {
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            result => break result?,
+    let mut nonce = [0u8; 16];
+    getrandom::getrandom(&mut nonce)
+        .map_err(|_| Error::other("attachment staging randomness"))?;
+    let staging = directory.join(format!(
+        ".hermes-export-{}",
+        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, nonce),
+    ));
+    let mut file = options.open(&staging)?;
+    let result = (|| {
+        let mut bounded = std::io::Read::take(&mut reader, expected_size);
+        let copied = std::io::copy(&mut bounded, &mut file)?;
+        let mut extra = [0u8; 1];
+        let trailing = loop {
+            match reader.read(&mut extra) {
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                result => break result?,
+            }
+        };
+        if copied != expected_size || trailing != 0 {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "attachment size mismatch",
+            ));
         }
-    };
-    if copied != expected_size || trailing != 0 {
-        return Err(Error::new(
-            ErrorKind::InvalidData,
-            "attachment size mismatch",
-        ));
-    }
-    file.flush()?;
-    file.sync_all()?;
+        file.flush()?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+    let published = result.and_then(|()| std::fs::hard_link(&staging, &path));
+    let cleanup = std::fs::remove_file(&staging);
+    published?;
+    // Publication succeeded; do not report a retryable failure after commit.
+    let _ = cleanup;
     Ok(path)
 }
 
@@ -173,6 +190,7 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), b"abc");
         assert!(export_exclusive(&b"abcd"[..], &dir, "y.txt", 3, 3).is_err());
         assert!(export_exclusive(&b"a"[..], &dir, "z.txt", 3, 3).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
