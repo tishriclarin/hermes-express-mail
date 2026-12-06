@@ -1,4 +1,4 @@
-//! Attachment presentation policy; never launches or writes files.
+//! Attachment presentation and exclusive export policy; never launches files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presentation {
     PlainText,
@@ -67,6 +67,40 @@ pub fn safe_name(input: &str) -> String {
     }
 }
 
+/// Export only to a caller-selected trusted private directory, after explicit
+/// user consent. Never overwrite an existing file or follow a final symlink.
+/// On failure a partial file may remain; callers must report it, not retry
+/// silently. This is not a substitute for platform directory-handle security.
+pub fn export_exclusive<R: std::io::Read>(
+    mut reader: R,
+    directory: &std::path::Path,
+    name: &str,
+    expected_size: u64,
+    limit: u64,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::io::{Error, ErrorKind, Read, Write};
+    if expected_size > limit || expected_size == u64::MAX {
+        return Err(Error::new(ErrorKind::InvalidInput, "attachment size"));
+    }
+    let path = directory.join(safe_name(name));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path)?;
+    let copied = std::io::copy(&mut (&mut reader).take(expected_size), &mut file)?;
+    let mut extra = [0u8; 1];
+    if copied != expected_size || reader.read(&mut extra)? != 0 {
+        return Err(Error::new(ErrorKind::InvalidData, "attachment size mismatch"));
+    }
+    file.flush()?;
+    file.sync_all()?;
+    Ok(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +145,25 @@ mod tests {
             read_preview(text.as_bytes(), "text/plain", text.len() as u64, 100),
             Some(text.into())
         );
+    }
+
+    #[test]
+    fn exclusive_export_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-export-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap();
+        assert!(export_exclusive(&b"xyz"[..], &dir, "x.txt", 3, 3).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"abc");
+        assert!(export_exclusive(&b"abcd"[..], &dir, "y.txt", 3, 3).is_err());
+        assert!(export_exclusive(&b"a"[..], &dir, "z.txt", 3, 3).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
