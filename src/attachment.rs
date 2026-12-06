@@ -91,7 +91,8 @@ pub fn export_exclusive<R: std::io::Read>(
         options.mode(0o600);
     }
     let mut file = options.open(&path)?;
-    let copied = std::io::copy(&mut (&mut reader).take(expected_size), &mut file)?;
+    let mut bounded = std::io::Read::take(&mut reader, expected_size);
+    let copied = std::io::copy(&mut bounded, &mut file)?;
     let mut extra = [0u8; 1];
     if copied != expected_size || reader.read(&mut extra)? != 0 {
         return Err(Error::new(
