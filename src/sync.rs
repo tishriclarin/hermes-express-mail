@@ -23,6 +23,7 @@ pub trait SyncStore<M> {
 pub enum SyncError<E> {
     InvalidAccount,
     InvalidCursor,
+    PageTooLarge,
     Conflict,
     Store(E),
 }
@@ -38,7 +39,14 @@ pub fn commit_page<M, S: SyncStore<M>>(
     if account.trim().is_empty() {
         return Err(SyncError::InvalidAccount);
     }
-    if page.next_cursor.is_empty() || (page.has_more && expected == Some(page.next_cursor.as_str()))
+    // Bound untrusted pagination metadata before invoking durable storage.
+    if page.changes.len() > 10_000 {
+        return Err(SyncError::PageTooLarge);
+    }
+    if page.next_cursor.is_empty()
+        || page.next_cursor.len() > 16_384
+        || expected.is_some_and(|cursor| cursor.is_empty() || cursor.len() > 16_384)
+        || (page.has_more && expected == Some(page.next_cursor.as_str()))
     {
         return Err(SyncError::InvalidCursor);
     }
@@ -87,6 +95,29 @@ mod tests {
         let mut store = Store::default();
         assert_eq!(
             commit_page(&mut store, "account", Some("next"), &page()),
+            Err(SyncError::InvalidCursor)
+        );
+        assert_eq!(store.calls, 0);
+    }
+
+    #[test]
+    fn rejects_oversized_page_and_invalid_checkpoints_before_storage() {
+        let mut store = Store::default();
+        let mut candidate = page();
+        candidate.changes = vec![0; 10_001];
+        assert_eq!(
+            commit_page(&mut store, "account", None, &candidate),
+            Err(SyncError::PageTooLarge)
+        );
+        candidate.changes.clear();
+        candidate.next_cursor = "x".repeat(16_385);
+        assert_eq!(
+            commit_page(&mut store, "account", None, &candidate),
+            Err(SyncError::InvalidCursor)
+        );
+        candidate.next_cursor = "next".into();
+        assert_eq!(
+            commit_page(&mut store, "account", Some(""), &candidate),
             Err(SyncError::InvalidCursor)
         );
         assert_eq!(store.calls, 0);
