@@ -178,7 +178,7 @@ fn valid_redirect(raw: &str) -> bool {
         return false;
     }
     match uri.scheme() {
-        "https" => uri.host_str().is_some(),
+        "https" => crate::provider_endpoint::endpoint(raw).is_ok(),
         "http" => {
             matches!(uri.host_str(), Some("127.0.0.1" | "[::1]"))
                 && (raw.starts_with("http://127.0.0.1:") || raw.starts_with("http://[::1]:"))
@@ -198,6 +198,10 @@ fn redirect_structure_is_validated() {
     for raw in [
         "relative",
         "https://user@example.com/callback",
+        "https://@example.com/callback",
+        "https:///example.com/callback",
+        "https://%65xample.com/callback",
+        "HTTPS://example.com/callback",
         "http://example.com/callback",
         "http://127.0.0.1:0/callback",
         "http://127.1:12345/callback",
