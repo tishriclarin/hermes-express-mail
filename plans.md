@@ -70,3 +70,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-05 — H11/A09: authorization query state temporary wrapped in Zeroizing<String> (126508f). Existing query encoding and PKCE behavior preserved; compilation and CI pending. URL parser and browser copies remain outside this protection. Authorized OX interoperability, native secure storage and device verification remain open.
 
 2026-12-05 — H11/A09: all four push workflows passed at 3f08e49 (native callback allowlist). Commit 36060e7 requires the literal Hermes native callback URI rather than accepting parser-normalized aliases; adds three negative regression cases. New revision CI pending. OS registration, secure storage, authorized OX contract/MFA/PKCE and physical device verification remain release blockers.
+
+2026-12-06 — H11/A09: commit 572bc45 applies existing strict HTTPS endpoint policy to OAuth callback bases, rejecting empty userinfo, malformed authority, percent-encoded host and uppercase scheme aliases; four negative regression cases added. Source reviewed; CI and compilation pending. OS callback ownership and authorized OX compatibility remain unverified.
