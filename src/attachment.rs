@@ -92,8 +92,7 @@ pub fn export_exclusive<R: std::io::Read>(
         options.mode(0o600);
     }
     let mut nonce = [0u8; 16];
-    getrandom::getrandom(&mut nonce)
-        .map_err(|_| Error::other("attachment staging randomness"))?;
+    getrandom::getrandom(&mut nonce).map_err(|_| Error::other("attachment staging randomness"))?;
     let staging = directory.join(format!(
         ".hermes-export-{}",
         base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, nonce),
