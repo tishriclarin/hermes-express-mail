@@ -42,6 +42,11 @@ impl LockPolicy {
             self.lock();
             return false;
         }
+        // A renewal may extend a live permit, but must not silently shorten it
+        // while preserving local authentication. Treat that as a lock boundary.
+        if self.remote_until.is_some_and(|previous| until < previous) {
+            self.lock();
+        }
         self.remote_until = Some(until);
         true
     }
@@ -120,6 +125,19 @@ mod tests {
         assert!(!policy.access_allowed(20));
         policy.local_verified();
         assert!(policy.access_allowed(20));
+    }
+
+    #[test]
+    fn shortened_permit_requires_fresh_local_authentication() {
+        let mut policy = LockPolicy::default();
+        policy.local_verified();
+        assert!(policy.remote_permit(10, 30));
+        assert!(policy.access_allowed(11));
+        assert!(policy.remote_permit(12, 20));
+        assert!(!policy.access_allowed(12));
+        policy.local_verified();
+        assert!(policy.access_allowed(12));
+        assert!(!policy.access_allowed(20));
     }
 
     #[test]
