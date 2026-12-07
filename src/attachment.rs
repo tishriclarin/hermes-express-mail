@@ -190,7 +190,17 @@ mod tests {
 
     #[test]
     fn preview_rejects_control_and_direction_overrides() {
-        for text in ["a\u{001b}[31m", "a\u{0000}", "a\u{202e}exe", "a\u{2067}b", "a\u{200b}b", "a\u{200c}b", "a\u{200d}b", "a\u{2060}b", "a\u{feff}b"] {
+        for text in [
+            "a\u{001b}[31m",
+            "a\u{0000}",
+            "a\u{202e}exe",
+            "a\u{2067}b",
+            "a\u{200b}b",
+            "a\u{200c}b",
+            "a\u{200d}b",
+            "a\u{2060}b",
+            "a\u{feff}b",
+        ] {
             assert_eq!(
                 read_preview(text.as_bytes(), "text/plain", text.len() as u64, 100),
                 None
