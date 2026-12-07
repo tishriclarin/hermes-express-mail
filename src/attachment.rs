@@ -89,6 +89,19 @@ pub fn export_exclusive<R: std::io::Read>(
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err(Error::new(ErrorKind::InvalidInput, "attachment directory"));
     }
+    // Reject group/world-writable export directories on Unix. This is
+    // defense in depth; the caller still must establish trusted ownership
+    // and ancestors, and prevent concurrent directory replacement.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o022 != 0 {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "attachment directory",
+            ));
+        }
+    }
     let path = directory.join(safe_name(name));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -269,6 +282,30 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let path = export_exclusive(InterruptedEof(false), &dir, "empty", 0, 0).unwrap();
         assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_rejects_shared_writable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-shared-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        for mode in [0o770, 0o707] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            let error = export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
