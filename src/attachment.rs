@@ -73,13 +73,32 @@ pub fn safe_name(input: &str) -> String {
 /// Stage and validate before publishing with a no-overwrite hard link.
 /// Requires a trusted directory and hard-link support; crash remnants may remain.
 /// This is not a substitute for platform directory-handle security.
+#[derive(Debug)]
+pub struct ExportOutcome {
+    pub path: std::path::PathBuf,
+    pub cleanup_warning: Option<std::io::ErrorKind>,
+}
+
+/// Compatibility wrapper; callers needing cleanup status should use the detailed API.
 pub fn export_exclusive<R: std::io::Read>(
-    mut reader: R,
+    reader: R,
     directory: &std::path::Path,
     name: &str,
     expected_size: u64,
     limit: u64,
 ) -> std::io::Result<std::path::PathBuf> {
+    export_exclusive_detailed(reader, directory, name, expected_size, limit)
+        .map(|outcome| outcome.path)
+}
+
+/// Publish without treating a post-publication cleanup warning as a failed export.
+pub fn export_exclusive_detailed<R: std::io::Read>(
+    mut reader: R,
+    directory: &std::path::Path,
+    name: &str,
+    expected_size: u64,
+    limit: u64,
+) -> std::io::Result<ExportOutcome> {
     use std::io::{Error, ErrorKind, Write};
     if expected_size > limit || expected_size == u64::MAX {
         return Err(Error::new(ErrorKind::InvalidInput, "attachment size"));
@@ -143,8 +162,11 @@ pub fn export_exclusive<R: std::io::Read>(
     let cleanup = std::fs::remove_file(&staging);
     published?;
     // Publication succeeded; do not report a retryable failure after commit.
-    let _ = cleanup;
-    Ok(path)
+    // The detailed API preserves the cleanup warning for callers that can reconcile it.
+    Ok(ExportOutcome {
+        path,
+        cleanup_warning: cleanup.err().map(|error| error.kind()),
+    })
 }
 
 #[cfg(test)]
@@ -225,7 +247,9 @@ mod tests {
                 .as_nanos()
         ));
         create_private_dir(&dir);
-        let path = export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap();
+        let outcome = export_exclusive_detailed(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap();
+        assert!(outcome.cleanup_warning.is_none());
+        let path = outcome.path;
         assert!(export_exclusive(&b"xyz"[..], &dir, "x.txt", 3, 3).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"abc");
         assert!(export_exclusive(&b"abcd"[..], &dir, "y.txt", 3, 3).is_err());
