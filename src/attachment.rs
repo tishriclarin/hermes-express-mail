@@ -150,6 +150,17 @@ pub fn export_exclusive<R: std::io::Read>(
 mod tests {
     use super::*;
 
+    // Create private test directories atomically, independent of the runner umask.
+    fn create_private_dir(path: &std::path::Path) {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(path).unwrap();
+    }
+
     #[test]
     fn active_content_is_not_previewed() {
         for mime in ["text/html", "image/svg+xml", "application/pdf", ""] {
@@ -202,7 +213,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir(&dir).unwrap();
+        create_private_dir(&dir);
         let path = export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap();
         assert!(export_exclusive(&b"xyz"[..], &dir, "x.txt", 3, 3).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"abc");
@@ -224,7 +235,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir(&dir).unwrap();
+        create_private_dir(&dir);
         let target = dir.join("target");
         std::fs::write(&target, b"original").unwrap();
         let destination = dir.join(safe_name("x.txt"));
@@ -248,9 +259,9 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir(&dir).unwrap();
+        create_private_dir(&dir);
         let target = dir.join("target");
-        std::fs::create_dir(&target).unwrap();
+        create_private_dir(&target);
         let alias = dir.join("alias");
         symlink(&target, &alias).unwrap();
         assert!(export_exclusive(&b"abc"[..], &alias, "x.txt", 3, 3).is_err());
@@ -279,7 +290,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir(&dir).unwrap();
+        create_private_dir(&dir);
         let path = export_exclusive(InterruptedEof(false), &dir, "empty", 0, 0).unwrap();
         assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
         std::fs::remove_dir_all(dir).unwrap();
@@ -297,7 +308,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir(&dir).unwrap();
+        create_private_dir(&dir);
         for mode in [0o770, 0o707, 0o750, 0o705, 0o740, 0o704] {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
             let error = export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap_err();
