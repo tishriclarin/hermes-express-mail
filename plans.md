@@ -12,7 +12,7 @@ Living plan; update with every scope or status change. No completion dates promi
 | H06 | Human | Samsung ARM64 and iOS real-device verification | H02,H04,H05 | Pending |
 | H07 | AI + human | Security, stability, performance and release review | H02,H04,H06 | Pending |
 | H09 | AI | Transactional incremental synchronization | H02,H04 | Contract source committed; backend and tests pending |
-| H10 | AI | Attachment isolation and safe export | H02,H05 | Presentation policy source committed; integration pending |
+| H10 | AI | Attachment isolation and safe export | H02,H05 | Atomic export and symlink regressions committed; CI passed at 65fa2c4; encrypted cache and platform integration pending |
 | H08 | Human | License decision | — | Pending |
 | H11 | AI | Provider-neutral OAuth authentication | — | PKCE and callback binding source committed; transport, secure storage and tests pending |
 
@@ -84,3 +84,5 @@ See ai-plans.md for execution details. Status is evidence-based; no production r
 2026-12-06 — H10/A08: exclusive bounded attachment export committed at 9339df6; formatting correction 92538f2 passed storage regression but Rust core, desktop UI (all three OS jobs) and encrypted outbox (all three OS jobs) failed with E0507 at attachment.rs:94. Commit 4de1d0c explicitly reborrows reader using Read::take, preserving size bound and trailing-byte check. Local Rust toolchain unavailable; fresh CI pending. Partial files on failure, trusted directory enforcement, atomic publication, Windows ACLs, encrypted cache and UI consent integration remain open. No live mailbox access.
 
 2026-12-07 — H10/A08: staged exclusive attachment publication at bd9c667; CI storage regression, desktop UI and encrypted outbox passed, Rust core run 47686273311 failed at rustfmt (Clippy/tests skipped). Applied exact rustfmt correction at fb6d783f886fd7f525ff79a011d5aa38ba820686. Fresh CI pending. Hard-link publication requires trusted directory and filesystem support; cleanup is best effort, crash remnants, directory durability, Windows ACLs, encrypted cache and UI integration remain open. No live mailbox access.
+
+2026-12-07 — H10/A08: directory and destination symlink rejection regression source present. All four push workflows passed for 65fa2c49ec23d49c9df38d18e8d514d727bbef3a: Rust core 47724216978, Desktop UI 47724216922, Encrypted outbox 47724217009, Storage regression 47724216973. This verifies CI only, not physical devices or production readiness. Trusted ancestor directories, race-safe handles, Windows ACL/reparse-point enforcement, crash remnants, encrypted cache and UI consent integration remain open.
