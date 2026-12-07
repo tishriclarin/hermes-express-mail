@@ -83,6 +83,12 @@ pub fn export_exclusive<R: std::io::Read>(
     if expected_size > limit || expected_size == u64::MAX {
         return Err(Error::new(ErrorKind::InvalidInput, "attachment size"));
     }
+    // Reject a symlink at the directory itself before creating plaintext.
+    // This is a preflight check, not protection against directory replacement.
+    let metadata = std::fs::symlink_metadata(directory)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(Error::new(ErrorKind::InvalidInput, "attachment directory"));
+    }
     let path = directory.join(safe_name(name));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -214,6 +220,28 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"original");
         assert_eq!(std::fs::read_link(&destination).unwrap(), target);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_rejects_directory_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-dir-link-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("target");
+        std::fs::create_dir(&target).unwrap();
+        let alias = dir.join("alias");
+        symlink(&target, &alias).unwrap();
+        assert!(export_exclusive(&b"abc"[..], &alias, "x.txt", 3, 3).is_err());
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
