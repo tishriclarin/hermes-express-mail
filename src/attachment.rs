@@ -35,10 +35,10 @@ pub fn read_preview<R: std::io::Read>(
         return None;
     }
     let text = String::from_utf8(bytes).ok()?;
-    // Reject terminal escape sequences and invisible direction overrides.
+    // Reject terminal escape sequences and invisible direction overrides and zero-width formatting characters.
     if text.chars().any(|c| {
         (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
     }) {
         return None;
     }
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn preview_rejects_control_and_direction_overrides() {
-        for text in ["a\u{001b}[31m", "a\u{0000}", "a\u{202e}exe", "a\u{2067}b"] {
+        for text in ["a\u{001b}[31m", "a\u{0000}", "a\u{202e}exe", "a\u{2067}b", "a\u{200b}b", "a\u{200c}b", "a\u{200d}b", "a\u{2060}b", "a\u{feff}b"] {
             assert_eq!(
                 read_preview(text.as_bytes(), "text/plain", text.len() as u64, 100),
                 None
