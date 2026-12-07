@@ -89,13 +89,13 @@ pub fn export_exclusive<R: std::io::Read>(
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err(Error::new(ErrorKind::InvalidInput, "attachment directory"));
     }
-    // Reject group/world-writable export directories on Unix. This is
+    // Reject group/world-accessible export directories on Unix. This is
     // defense in depth; the caller still must establish trusted ownership
     // and ancestors, and prevent concurrent directory replacement.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if metadata.permissions().mode() & 0o022 != 0 {
+        if metadata.permissions().mode() & 0o077 != 0 {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
                 "attachment directory",
@@ -287,7 +287,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn export_rejects_shared_writable_directory() {
+    fn export_rejects_shared_accessible_directory() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!(
             "hermes-shared-{}-{:?}",
@@ -298,7 +298,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&dir).unwrap();
-        for mode in [0o770, 0o707] {
+        for mode in [0o770, 0o707, 0o750, 0o705, 0o740, 0o704] {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
             let error = export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
