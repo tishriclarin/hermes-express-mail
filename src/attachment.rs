@@ -59,6 +59,7 @@ pub fn safe_name(input: &str) -> String {
             }
         })
         .collect();
+    // Windows normalizes trailing dots; remove them on every platform.
     let name = name.trim_matches('.');
     if name.is_empty() {
         "attachment".into()
@@ -328,6 +329,13 @@ mod tests {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn export_names_have_no_trailing_dots_or_reserved_device_basename() {
+        assert_eq!(safe_name("report.txt..."), "attachment-report.txt");
+        assert_eq!(safe_name("CON.txt"), "attachment-CON.txt");
+        assert_eq!(safe_name("..."), "attachment");
     }
 
     #[test]
