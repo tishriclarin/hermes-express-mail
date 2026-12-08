@@ -163,6 +163,25 @@ pub fn export_exclusive_detailed<R: std::io::Read>(
     finish_export(path, published, cleanup)
 }
 
+/// Both publication and staging cleanup failed; do not retry blindly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportReconciliationRequired {
+    pub publication: std::io::ErrorKind,
+    pub cleanup: std::io::ErrorKind,
+}
+
+impl std::fmt::Display for ExportReconciliationRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "attachment publication failed ({:?}); staging cleanup failed ({:?}); reconciliation required",
+            self.publication, self.cleanup
+        )
+    }
+}
+
+impl std::error::Error for ExportReconciliationRequired {}
+
 // Separate outcome classification from filesystem operations for deterministic tests.
 fn finish_export(
     path: std::path::PathBuf,
@@ -173,11 +192,10 @@ fn finish_export(
     if let Err(error) = published {
         return match cleanup {
             Ok(()) => Err(error),
-            Err(cleanup_error) => Err(Error::other(format!(
-                "attachment publication failed ({:?}); staging cleanup failed ({:?}); reconciliation required",
-                error.kind(),
-                cleanup_error.kind()
-            ))),
+            Err(cleanup_error) => Err(Error::other(ExportReconciliationRequired {
+                publication: error.kind(),
+                cleanup: cleanup_error.kind(),
+            })),
         };
     }
     // Publication succeeded; do not report a retryable failure after commit.
@@ -228,6 +246,12 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(combined.kind(), ErrorKind::Other);
+        let detail = combined
+            .get_ref()
+            .and_then(|error| error.downcast_ref::<ExportReconciliationRequired>())
+            .unwrap();
+        assert_eq!(detail.publication, ErrorKind::AlreadyExists);
+        assert_eq!(detail.cleanup, ErrorKind::PermissionDenied);
         let message = combined.to_string();
         assert!(message.contains("AlreadyExists"));
         assert!(message.contains("PermissionDenied"));
