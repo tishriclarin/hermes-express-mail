@@ -162,7 +162,11 @@ pub fn export_exclusive_detailed<R: std::io::Read>(
     })();
     drop(file);
     let published = result.and_then(|()| std::fs::hard_link(&staging, &path));
-    let cleanup = std::fs::remove_file(&staging);
+    // A missing staging name already satisfies cleanup; never retry publication.
+    let cleanup = match std::fs::remove_file(&staging) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        result => result,
+    };
     finish_export(path, published, cleanup)
 }
 
