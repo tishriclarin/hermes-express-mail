@@ -73,6 +73,7 @@ pub fn safe_name(input: &str) -> String {
 /// Stage and validate before publishing with a no-overwrite hard link.
 /// Requires a trusted directory and hard-link support; crash remnants may remain.
 /// This is not a substitute for platform directory-handle security.
+#[must_use = "inspect cleanup_warning before treating export as fully reconciled"]
 #[derive(Debug)]
 pub struct ExportOutcome {
     pub path: std::path::PathBuf,
