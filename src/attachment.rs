@@ -403,7 +403,8 @@ mod tests {
                 .as_nanos()
         ));
         create_private_dir(&dir);
-        let outcome = export_exclusive_detailed(InterruptedEof(false), &dir, "empty", 0, 0).unwrap();
+        let outcome =
+            export_exclusive_detailed(InterruptedEof(false), &dir, "empty", 0, 0).unwrap();
         assert!(outcome.cleanup_warning.is_none());
         let path = outcome.path;
         assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
