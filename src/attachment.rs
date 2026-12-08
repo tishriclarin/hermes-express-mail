@@ -160,7 +160,16 @@ pub fn export_exclusive_detailed<R: std::io::Read>(
     drop(file);
     let published = result.and_then(|()| std::fs::hard_link(&staging, &path));
     let cleanup = std::fs::remove_file(&staging);
-    published?;
+    if let Err(error) = published {
+        return match cleanup {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(Error::other(format!(
+                "attachment publication failed ({:?}); staging cleanup failed ({:?}); reconciliation required",
+                error.kind(),
+                cleanup_error.kind()
+            ))),
+        };
+    }
     // Publication succeeded; do not report a retryable failure after commit.
     // The detailed API preserves the cleanup warning for callers that can reconcile it.
     Ok(ExportOutcome {
