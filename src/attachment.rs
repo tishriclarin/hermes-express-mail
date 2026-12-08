@@ -160,6 +160,16 @@ pub fn export_exclusive_detailed<R: std::io::Read>(
     drop(file);
     let published = result.and_then(|()| std::fs::hard_link(&staging, &path));
     let cleanup = std::fs::remove_file(&staging);
+    finish_export(path, published, cleanup)
+}
+
+// Separate outcome classification from filesystem operations for deterministic tests.
+fn finish_export(
+    path: std::path::PathBuf,
+    published: std::io::Result<()>,
+    cleanup: std::io::Result<()>,
+) -> std::io::Result<ExportOutcome> {
+    use std::io::Error;
     if let Err(error) = published {
         return match cleanup {
             Ok(()) => Err(error),
@@ -191,6 +201,31 @@ mod tests {
             builder.mode(0o700);
         }
         builder.create(path).unwrap();
+    }
+
+    #[test]
+    fn export_outcomes_preserve_publication_and_cleanup_status() {
+        use std::io::{Error, ErrorKind};
+        let path = std::path::PathBuf::from("attachment-test");
+        let success = finish_export(path.clone(), Ok(()), Ok(())).unwrap();
+        assert_eq!(success.path, path);
+        assert_eq!(success.cleanup_warning, None);
+        let warning = finish_export(path.clone(), Ok(()),
+            Err(ErrorKind::PermissionDenied.into())).unwrap();
+        assert_eq!(warning.path, path);
+        assert_eq!(warning.cleanup_warning, Some(ErrorKind::PermissionDenied));
+        let failure = finish_export(path.clone(),
+            Err(ErrorKind::AlreadyExists.into()), Ok(())).unwrap_err();
+        assert_eq!(failure.kind(), ErrorKind::AlreadyExists);
+        let combined = finish_export(path,
+            Err(Error::new(ErrorKind::AlreadyExists, "private destination")),
+            Err(Error::new(ErrorKind::PermissionDenied, "private staging"))).unwrap_err();
+        assert_eq!(combined.kind(), ErrorKind::Other);
+        let message = combined.to_string();
+        assert!(message.contains("AlreadyExists"));
+        assert!(message.contains("PermissionDenied"));
+        assert!(message.contains("reconciliation required"));
+        assert!(!message.contains("private"));
     }
 
     #[test]
