@@ -79,7 +79,9 @@ pub struct ExportOutcome {
     pub cleanup_warning: Option<std::io::ErrorKind>,
 }
 
-/// Compatibility wrapper; callers needing cleanup status should use the detailed API.
+/// Compatibility wrapper; use the detailed API to preserve cleanup status.
+/// Deprecated because a successful publication may leave plaintext staging data.
+#[deprecated(note = "use export_exclusive_detailed and handle cleanup_warning")]
 pub fn export_exclusive<R: std::io::Read>(
     reader: R,
     directory: &std::path::Path,
@@ -325,10 +327,10 @@ mod tests {
         let outcome = export_exclusive_detailed(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap();
         assert!(outcome.cleanup_warning.is_none());
         let path = outcome.path;
-        assert!(export_exclusive(&b"xyz"[..], &dir, "x.txt", 3, 3).is_err());
+        assert!(export_exclusive_detailed(&b"xyz"[..], &dir, "x.txt", 3, 3).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"abc");
-        assert!(export_exclusive(&b"abcd"[..], &dir, "y.txt", 3, 3).is_err());
-        assert!(export_exclusive(&b"a"[..], &dir, "z.txt", 3, 3).is_err());
+        assert!(export_exclusive_detailed(&b"abcd"[..], &dir, "y.txt", 3, 3).is_err());
+        assert!(export_exclusive_detailed(&b"a"[..], &dir, "z.txt", 3, 3).is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -350,7 +352,7 @@ mod tests {
         std::fs::write(&target, b"original").unwrap();
         let destination = dir.join(safe_name("x.txt"));
         symlink(&target, &destination).unwrap();
-        assert!(export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).is_err());
+        assert!(export_exclusive_detailed(&b"abc"[..], &dir, "x.txt", 3, 3).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"original");
         assert_eq!(std::fs::read_link(&destination).unwrap(), target);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
@@ -374,7 +376,7 @@ mod tests {
         create_private_dir(&target);
         let alias = dir.join("alias");
         symlink(&target, &alias).unwrap();
-        assert!(export_exclusive(&b"abc"[..], &alias, "x.txt", 3, 3).is_err());
+        assert!(export_exclusive_detailed(&b"abc"[..], &alias, "x.txt", 3, 3).is_err());
         assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -401,7 +403,9 @@ mod tests {
                 .as_nanos()
         ));
         create_private_dir(&dir);
-        let path = export_exclusive(InterruptedEof(false), &dir, "empty", 0, 0).unwrap();
+        let outcome = export_exclusive_detailed(InterruptedEof(false), &dir, "empty", 0, 0).unwrap();
+        assert!(outcome.cleanup_warning.is_none());
+        let path = outcome.path;
         assert_eq!(std::fs::metadata(path).unwrap().len(), 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -421,12 +425,12 @@ mod tests {
         create_private_dir(&dir);
         for mode in [0o770, 0o707, 0o750, 0o705, 0o740, 0o704] {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
-            let error = export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap_err();
+            let error = export_exclusive_detailed(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
             assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         }
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(export_exclusive(&b"abc"[..], &dir, "x.txt", 3, 3).is_ok());
+        assert!(export_exclusive_detailed(&b"abc"[..], &dir, "x.txt", 3, 3).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
