@@ -73,11 +73,13 @@ pub fn safe_name(input: &str) -> String {
 /// Stage and validate before publishing with a no-overwrite hard link.
 /// Requires a trusted directory and hard-link support; crash remnants may remain.
 /// This is not a substitute for platform directory-handle security.
-#[must_use = "inspect cleanup_warning before treating export as fully reconciled"]
+#[must_use = "inspect cleanup_warning and durability_warning before treating export as fully reconciled"]
 #[derive(Debug)]
 pub struct ExportOutcome {
     pub path: std::path::PathBuf,
     pub cleanup_warning: Option<std::io::ErrorKind>,
+    /// Publication may exist even when directory synchronization fails.
+    pub durability_warning: Option<std::io::ErrorKind>,
 }
 
 /// Compatibility wrapper; use the detailed API to preserve cleanup status.
@@ -164,7 +166,21 @@ pub fn export_exclusive_detailed<R: std::io::Read>(
     let published = result.and_then(|()| std::fs::hard_link(&staging, &path));
     // A missing staging name already satisfies cleanup; never retry publication.
     let cleanup = reconcile_cleanup(std::fs::remove_file(&staging));
-    finish_export(path, published, cleanup)
+    let durability = sync_export_directory(directory);
+    let mut outcome = finish_export(path, published, cleanup)?;
+    outcome.durability_warning = durability.err().map(|error| error.kind());
+    Ok(outcome)
+}
+
+// Directory synchronization is not portable through std on non-Unix targets.
+#[cfg(unix)]
+fn sync_export_directory(directory: &std::path::Path) -> std::io::Result<()> {
+    std::fs::File::open(directory)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_export_directory(_: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// Both publication and staging cleanup failed; do not retry blindly.
@@ -215,6 +231,7 @@ fn finish_export(
     Ok(ExportOutcome {
         path,
         cleanup_warning: cleanup.err().map(|error| error.kind()),
+        durability_warning: None,
     })
 }
 
@@ -349,6 +366,11 @@ mod tests {
         create_private_dir(&dir);
         let outcome = export_exclusive_detailed(&b"abc"[..], &dir, "x.txt", 3, 3).unwrap();
         assert!(outcome.cleanup_warning.is_none());
+        #[cfg(not(unix))]
+        assert_eq!(
+            outcome.durability_warning,
+            Some(std::io::ErrorKind::Unsupported)
+        );
         let path = outcome.path;
         assert!(export_exclusive_detailed(&b"xyz"[..], &dir, "x.txt", 3, 3).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"abc");
