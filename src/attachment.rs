@@ -163,10 +163,7 @@ pub fn export_exclusive_detailed<R: std::io::Read>(
     drop(file);
     let published = result.and_then(|()| std::fs::hard_link(&staging, &path));
     // A missing staging name already satisfies cleanup; never retry publication.
-    let cleanup = match std::fs::remove_file(&staging) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        result => result,
-    };
+    let cleanup = reconcile_cleanup(std::fs::remove_file(&staging));
     finish_export(path, published, cleanup)
 }
 
@@ -188,6 +185,14 @@ impl std::fmt::Display for ExportReconciliationRequired {
 }
 
 impl std::error::Error for ExportReconciliationRequired {}
+
+// Normalize only absence; permission and I/O failures must remain visible.
+fn reconcile_cleanup(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
 
 // Separate outcome classification from filesystem operations for deterministic tests.
 fn finish_export(
@@ -226,6 +231,16 @@ mod tests {
             builder.mode(0o700);
         }
         builder.create(path).unwrap();
+    }
+
+    #[test]
+    fn cleanup_reconciliation_is_idempotent_and_preserves_failures() {
+        use std::io::ErrorKind;
+        assert!(reconcile_cleanup(Ok(())).is_ok());
+        assert!(reconcile_cleanup(Err(ErrorKind::NotFound.into())).is_ok());
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::Other] {
+            assert_eq!(reconcile_cleanup(Err(kind.into())).unwrap_err().kind(), kind);
+        }
     }
 
     #[test]
