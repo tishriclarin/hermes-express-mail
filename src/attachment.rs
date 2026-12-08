@@ -239,7 +239,10 @@ mod tests {
         assert!(reconcile_cleanup(Ok(())).is_ok());
         assert!(reconcile_cleanup(Err(ErrorKind::NotFound.into())).is_ok());
         for kind in [ErrorKind::PermissionDenied, ErrorKind::Other] {
-            assert_eq!(reconcile_cleanup(Err(kind.into())).unwrap_err().kind(), kind);
+            assert_eq!(
+                reconcile_cleanup(Err(kind.into())).unwrap_err().kind(),
+                kind
+            );
         }
     }
 
