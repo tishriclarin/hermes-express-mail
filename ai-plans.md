@@ -105,3 +105,6 @@ Update both plans on every feature or requirement change. Never claim test execu
 
 
 2026-12-09 — H12 (HEM/HEMS direction and branding): README updated to distinguish HEM client from planned HEMS server, retain official banner and icon only, and document JMAP as intended primary interface with OX compatibility retained. HEMS provisioning, adapter implementation, audit and deployment remain pending. README commit bff8da152b584d00299637f20aee1564f70eba52. ENG-OTS-01 timestamp evidence for this revision not yet verified.
+
+
+2026-12-09 — H12: HEMS fork verified at tishriclarin/hems (parent stalwartlabs/stalwart). Public portfolio, dedicated HEMS page and cross-navigation committed in tishriclarin.github.io; HEM README linked. No server audit or build completion claimed. Site deployment and ENG-OTS-01 verification pending.
