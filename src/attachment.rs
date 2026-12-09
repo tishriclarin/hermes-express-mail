@@ -391,7 +391,10 @@ impl AttachmentExportSession {
 // Detect stable path substitution and unsafe permissions before operations.
 // These checks cannot exclude replacement between path-based syscalls.
 #[cfg(unix)]
-fn validate_locked_directory(path: &std::path::Path, handle: &std::fs::File) -> std::io::Result<()> {
+fn validate_locked_directory(
+    path: &std::path::Path,
+    handle: &std::fs::File,
+) -> std::io::Result<()> {
     use std::io::ErrorKind;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
