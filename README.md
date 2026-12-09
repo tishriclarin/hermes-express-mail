@@ -4,9 +4,16 @@
 
 **Security Is Mandatory. Speed, Always.**
 
-[![Rust core CI](https://github.com/tishriclarin/hermes-express-mail/actions/workflows/rust.yml/badge.svg)](https://github.com/tishriclarin/hermes-express-mail/actions/workflows/rust.yml)
+[Rust core CI](https://github.com/tishriclarin/hermes-express-mail/actions/workflows/rust.yml)
 
-A security-first native email client developed by VSS-IT (Visual Security System IT Solutions). Designed for direct, authenticated provider communication over HTTPS/TLS and JSON, with no intermediary mail processing.
+Hermes Express Mail (HEM) is a security-first native email client developed by VSS-IT (Visual Security System IT Solutions). It is designed for direct, authenticated communication over HTTPS/TLS and JSON, without mandatory intermediary mail processing or dependence on a single hosting provider.
+
+## Hermes mail platform
+
+- **HEM — Hermes Express Mail:** native email client for mobile and desktop.
+- **HEMS — Hermes Express Mail Server:** planned independent, Rust-first mail server based on a Stalwart Community Edition fork, maintained separately under `hermes-express-mail-server`. JMAP (RFC 8620/8621) is the intended primary client interface; SMTP and IMAP provide server interoperability. HEMS repository provisioning, security audit, engineering compliance and deployment are pending.
+
+The existing Open-Xchange adapter direction remains a compatibility target; JMAP integration is planned, not implemented. No GoDaddy migration or production mail service is claimed.
 
 ## Engineering priorities
 
@@ -50,6 +57,8 @@ cargo run --manifest-path ui/Cargo.toml
 The UI supports sample inbox navigation, search, reading, composing, draft and outbox queues, archive/trash, themes and a simulated lock. It is intentionally offline, in-memory and not suitable for real email or credentials. Desktop compilation is checked separately by [Desktop UI CI](https://github.com/tishriclarin/hermes-express-mail/actions/workflows/desktop-ui.yml). Mobile UI and real security integration remain pending.
 
 ## Branding
+
+![Official HEM application icon](assets/logo.svg)
 
 - [Vector application logo](assets/logo.svg)
 - [Repository banner](assets/banner.svg)
