@@ -70,6 +70,15 @@ fn validate_page<M, E>(
 
 /// Bound a single synchronization pass; durable checkpoints permit resumption.
 pub const MAX_PASS_PAGES: usize = 128;
+/// Bound retained cursor history to 32 passes (4,096 committed pages).
+pub const MAX_EPISODE_PASSES: usize = 32;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResumeError {
+    NotResumable,
+    CheckpointMismatch,
+    EpisodeLimit,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassProgress {
@@ -87,14 +96,18 @@ pub enum PassError<E> {
 }
 
 /// Account-bound, bounded pagination coordinator. No provider I/O occurs here.
-/// Start with a checkpoint read from the durable account store. After any
-/// error, discard this pass and reload the durable checkpoint before retrying.
+/// Start with a checkpoint read from the durable account store. Resume only
+/// after budget exhaustion, retaining cursor history across passes. After any
+/// commit error, discard this pass and reload the durable checkpoint before
+/// retrying. History is process-local, not a durable replay guard.
 /// No Debug implementation: account identifiers and cursors are sensitive.
 pub struct SyncPass {
     account: String,
     cursor: Option<String>,
     seen: std::collections::HashSet<[u8; 32]>,
     remaining: usize,
+    remaining_passes: usize,
+    resumable: bool,
     closed: bool,
 }
 
@@ -123,6 +136,8 @@ impl SyncPass {
             cursor: expected.map(str::to_owned),
             seen,
             remaining: MAX_PASS_PAGES,
+            remaining_passes: MAX_EPISODE_PASSES - 1,
+            resumable: false,
             closed: false,
         })
     }
@@ -132,6 +147,30 @@ impl SyncPass {
     /// that an ambiguous storage operation failed to commit.
     pub fn cursor(&self) -> Option<&str> {
         self.cursor.as_deref()
+    }
+
+    /// Resume after a page budget is exhausted. The caller must reload the
+    /// account's durable checkpoint; the next commit also checks it atomically.
+    /// A mismatch or episode limit permanently closes this coordinator.
+    pub fn resume(
+        &mut self,
+        account: &str,
+        durable_cursor: Option<&str>,
+    ) -> Result<(), ResumeError> {
+        if !self.resumable {
+            return Err(ResumeError::NotResumable);
+        }
+        self.resumable = false;
+        if account != self.account || durable_cursor != self.cursor() {
+            return Err(ResumeError::CheckpointMismatch);
+        }
+        if self.remaining_passes == 0 {
+            return Err(ResumeError::EpisodeLimit);
+        }
+        self.remaining_passes -= 1;
+        self.remaining = MAX_PASS_PAGES;
+        self.closed = false;
+        Ok(())
     }
 
     /// Commit against the account and checkpoint bound at construction.
@@ -164,6 +203,7 @@ impl SyncPass {
             return Ok(PassProgress::Complete);
         }
         if self.remaining == 0 {
+            self.resumable = true;
             return Ok(PassProgress::BudgetExhausted);
         }
         self.closed = false;
@@ -395,5 +435,101 @@ mod tests {
             Err(PassError::Commit(SyncError::Conflict))
         );
         assert_eq!(stale.cursor(), None);
+    }
+
+    #[test]
+    fn resumed_pass_detects_cycle_from_previous_pass() {
+        let mut store = Store::default();
+        let mut pass = SyncPass::new("account", Some("initial")).unwrap();
+        let mut candidate = page();
+        for index in 0..MAX_PASS_PAGES {
+            candidate.next_cursor = format!("cursor-{index}");
+            pass.commit_next(&mut store, &candidate).unwrap();
+        }
+        pass.resume("account", Some(&candidate.next_cursor))
+            .unwrap();
+        candidate.next_cursor = "initial".into();
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Err(PassError::CursorCycle)
+        );
+        assert_eq!(store.calls, MAX_PASS_PAGES);
+        assert_eq!(
+            pass.resume("account", Some("initial")),
+            Err(ResumeError::NotResumable)
+        );
+    }
+
+    #[test]
+    fn resume_requires_matching_durable_account_and_cursor() {
+        for (account, cursor) in [("other", "last"), ("account", "stale")] {
+            let mut store = Store::default();
+            let mut pass = SyncPass::new("account", None).unwrap();
+            assert_eq!(pass.resume("account", None), Err(ResumeError::NotResumable));
+            let mut candidate = page();
+            for index in 0..MAX_PASS_PAGES {
+                candidate.next_cursor = format!("cursor-{index}");
+                if index + 1 == MAX_PASS_PAGES {
+                    candidate.next_cursor = "last".into();
+                }
+                pass.commit_next(&mut store, &candidate).unwrap();
+            }
+            assert_eq!(
+                pass.resume(account, Some(cursor)),
+                Err(ResumeError::CheckpointMismatch)
+            );
+            assert_eq!(
+                pass.resume("account", Some("last")),
+                Err(ResumeError::NotResumable)
+            );
+            assert_eq!(
+                pass.commit_next(&mut store, &candidate),
+                Err(PassError::Closed)
+            );
+            assert_eq!(store.calls, MAX_PASS_PAGES);
+        }
+    }
+
+    #[test]
+    fn resume_caps_total_episode_history() {
+        let mut store = Store::default();
+        let mut pass = SyncPass::new("account", None).unwrap();
+        let mut candidate = page();
+        for batch in 0..MAX_EPISODE_PASSES {
+            for index in 0..MAX_PASS_PAGES {
+                candidate.next_cursor = format!("cursor-{batch}-{index}");
+                pass.commit_next(&mut store, &candidate).unwrap();
+            }
+            let expected = if batch + 1 == MAX_EPISODE_PASSES {
+                Err(ResumeError::EpisodeLimit)
+            } else {
+                Ok(())
+            };
+            assert_eq!(
+                pass.resume("account", Some(&candidate.next_cursor)),
+                expected
+            );
+        }
+        assert_eq!(store.calls, MAX_PASS_PAGES * MAX_EPISODE_PASSES);
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Err(PassError::Closed)
+        );
+    }
+
+    #[test]
+    fn completed_pass_cannot_resume() {
+        let mut store = Store::default();
+        let mut pass = SyncPass::new("account", None).unwrap();
+        let mut candidate = page();
+        candidate.has_more = false;
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Ok(PassProgress::Complete)
+        );
+        assert_eq!(
+            pass.resume("account", Some("next")),
+            Err(ResumeError::NotResumable)
+        );
     }
 }
