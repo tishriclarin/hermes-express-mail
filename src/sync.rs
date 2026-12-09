@@ -270,12 +270,21 @@ mod tests {
         let mut store = Store::default();
         let mut pass = SyncPass::new("account", Some("first")).unwrap();
         let mut candidate = page();
-        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::More));
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Ok(PassProgress::More)
+        );
         candidate.next_cursor = "first".into();
-        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::CursorCycle));
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Err(PassError::CursorCycle)
+        );
         assert_eq!(pass.cursor(), Some("next"));
         assert_eq!(store.calls, 1);
-        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::Closed));
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Err(PassError::Closed)
+        );
     }
 
     #[test]
@@ -291,7 +300,10 @@ mod tests {
         );
         assert_eq!(pass.cursor(), Some("first"));
         store.fail = false;
-        assert_eq!(pass.commit_next(&mut store, &page()), Err(PassError::Closed));
+        assert_eq!(
+            pass.commit_next(&mut store, &page()),
+            Err(PassError::Closed)
+        );
         assert_eq!(store.calls, 1);
     }
 
@@ -310,7 +322,10 @@ mod tests {
             assert_eq!(pass.commit_next(&mut store, &candidate), Ok(expected));
         }
         assert_eq!(pass.cursor(), Some(candidate.next_cursor.as_str()));
-        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::Closed));
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Err(PassError::Closed)
+        );
         assert_eq!(store.calls, MAX_PASS_PAGES);
     }
 
@@ -327,8 +342,14 @@ mod tests {
         assert_eq!(store.calls, 0);
         candidate.changes.clear();
         let mut pass = SyncPass::new("account", Some("next")).unwrap();
-        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::Complete));
-        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::Closed));
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Ok(PassProgress::Complete)
+        );
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Err(PassError::Closed)
+        );
         assert_eq!(store.calls, 1);
     }
 
@@ -357,10 +378,16 @@ mod tests {
         let mut store = BoundStore::default();
         let mut pass = SyncPass::new("isolated-account", None).unwrap();
         let mut candidate = page();
-        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::More));
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Ok(PassProgress::More)
+        );
         candidate.next_cursor = "final".into();
         candidate.has_more = false;
-        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::Complete));
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Ok(PassProgress::Complete)
+        );
         assert_eq!(store.cursor.as_deref(), Some("final"));
         let mut stale = SyncPass::new("isolated-account", None).unwrap();
         assert_eq!(
