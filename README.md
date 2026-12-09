@@ -11,7 +11,7 @@ Hermes Express Mail (HEM) is a security-first native email client developed by V
 ## Hermes mail platform
 
 - **HEM — Hermes Express Mail:** native email client for mobile and desktop.
-- **HEMS — Hermes Express Mail Server:** planned independent, Rust-first mail server based on a Stalwart Community Edition fork, maintained separately under `hermes-express-mail-server`. JMAP (RFC 8620/8621) is the intended primary client interface; SMTP and IMAP provide server interoperability. HEMS repository provisioning, security audit, engineering compliance and deployment are pending.
+- **HEMS — Hermes Express Mail Server:** planned independent, Rust-first mail server based on a Stalwart Community Edition fork, maintained separately in [`hems`](https://github.com/tishriclarin/hems). JMAP (RFC 8620/8621) is the intended primary client interface; SMTP and IMAP provide server interoperability. HEMS fork is verified; security audit, engineering compliance and deployment are pending.
 
 The existing Open-Xchange adapter direction remains a compatibility target; JMAP integration is planned, not implemented. No GoDaddy migration or production mail service is claimed.
 
