@@ -362,7 +362,8 @@ impl AttachmentExportSession {
         self.blocked = true;
         let result = export_exclusive_detailed(reader, &self.directory, name, expected_size, limit);
         if let Ok(outcome) = &result {
-            self.blocked = outcome.cleanup_warning.is_some() || outcome.durability_warning.is_some();
+            self.blocked =
+                outcome.cleanup_warning.is_some() || outcome.durability_warning.is_some();
         }
         result
     }
