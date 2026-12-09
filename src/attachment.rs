@@ -167,8 +167,45 @@ pub fn export_exclusive_detailed<R: std::io::Read>(
     // A missing staging name already satisfies cleanup; never retry publication.
     let cleanup = reconcile_cleanup(std::fs::remove_file(&staging));
     let durability = sync_export_directory(directory);
+    finish_export_with_durability(path, published, cleanup, durability)
+}
+
+/// Failed publication with uncertain staging cleanup durability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportDurabilityUncertain {
+    pub publication: std::io::ErrorKind,
+    pub cleanup: Option<std::io::ErrorKind>,
+    pub durability: std::io::ErrorKind,
+}
+
+impl std::fmt::Display for ExportDurabilityUncertain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "attachment publication failed ({:?}); cleanup ({:?}); directory sync failed ({:?}); reconciliation required",
+            self.publication, self.cleanup, self.durability
+        )
+    }
+}
+
+impl std::error::Error for ExportDurabilityUncertain {}
+
+fn finish_export_with_durability(
+    path: std::path::PathBuf,
+    published: std::io::Result<()>,
+    cleanup: std::io::Result<()>,
+    durability: std::io::Result<()>,
+) -> std::io::Result<ExportOutcome> {
+    let durability_warning = durability.err().map(|error| error.kind());
+    if let (Err(publication), Some(durability)) = (&published, durability_warning) {
+        return Err(std::io::Error::other(ExportDurabilityUncertain {
+            publication: publication.kind(),
+            cleanup: cleanup.err().map(|error| error.kind()),
+            durability,
+        }));
+    }
     let mut outcome = finish_export(path, published, cleanup)?;
-    outcome.durability_warning = durability.err().map(|error| error.kind());
+    outcome.durability_warning = durability_warning;
     Ok(outcome)
 }
 
@@ -299,6 +336,27 @@ mod tests {
         assert!(message.contains("PermissionDenied"));
         assert!(message.contains("reconciliation required"));
         assert!(!message.contains("private"));
+    }
+
+    #[test]
+    fn failed_publication_preserves_directory_sync_failure() {
+        use std::io::ErrorKind;
+        for cleanup in [None, Some(ErrorKind::PermissionDenied)] {
+            let error = finish_export_with_durability(
+                "attachment-test".into(),
+                Err(ErrorKind::AlreadyExists.into()),
+                cleanup.map_or(Ok(()), |kind| Err(kind.into())),
+                Err(ErrorKind::Unsupported.into()),
+            )
+            .unwrap_err();
+            let detail = error
+                .get_ref()
+                .and_then(|error| error.downcast_ref::<ExportDurabilityUncertain>())
+                .unwrap();
+            assert_eq!(detail.publication, ErrorKind::AlreadyExists);
+            assert_eq!(detail.cleanup, cleanup);
+            assert_eq!(detail.durability, ErrorKind::Unsupported);
+        }
     }
 
     #[test]
