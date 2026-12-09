@@ -1,0 +1,17 @@
+# Hermes release TODO
+
+Living checklist; IDs refer to [master plan](plans.md) and [agent plan](ai-plans.md). Unchecked items are release blockers, not estimates.
+
+- [ ] H01/A03 — Wire encrypted durable outbox to actual client dispatch; verify crash recovery, ambiguous submission reconciliation, worker fencing, immutable payload binding and migration.
+- [ ] H02/A03 — Integrate OS key/token stores, private platform storage, encrypted cache and account isolation; verify wrong-key, contention and recovery.
+- [ ] H03/H04 — Obtain explicit authorization for an OX test deployment; confirm supported version and API lifecycle, registered public client, actual MFA/PKCE, OAuth mail operations and reconciliation contract. Keep mobile API and real provider disabled until verified; see [OX review](docs/open-xchange.md).
+- [ ] H11/A09 — Complete system-browser OAuth, callback ownership, scope/audience validation, refresh/revocation, OS token storage and transport fault tests.
+- [ ] H09/A07 — Implement durable transactional sync, checkpoint isolation and replay/restart tests.
+- [ ] H10/A08 — Verify warning-preserving export API in CI; enforce warning handling in UI, crash recovery, trusted directory handles, Windows ACL and directory durability; isolate and encrypt cache.
+- [ ] H05 — Connect native UI to real core with explicit consent and lock enforcement; no real credentials in demo.
+- [ ] H07/A06 — Integrate signed remote permits with independent local authentication, replay protection, trusted time and reboot behavior; review redaction, dependencies, security and performance.
+- [ ] H06 — Verify real Samsung ARM64 and iOS devices; verify Linux, Windows and macOS packaging and operation.
+- [ ] H08 — Obtain license decision; no open-source license implied by public visibility.
+- [ ] H07 — Record test evidence, security review and release approvals; do not mark release ready while any gate is unresolved.
+
+Evidence as of 2026-12-09: four push workflows passed at 248ecc3. The warning-preserving alias change at ee138d5 requires fresh verification. Public OX documentation review is not a live compatibility test.
