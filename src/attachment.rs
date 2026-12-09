@@ -82,18 +82,18 @@ pub struct ExportOutcome {
     pub durability_warning: Option<std::io::ErrorKind>,
 }
 
-/// Compatibility wrapper; use the detailed API to preserve cleanup status.
-/// Deprecated because a successful publication may leave plaintext staging data.
-#[deprecated(note = "use export_exclusive_detailed and handle cleanup_warning")]
+/// Deprecated alias for the detailed API. Both names preserve all warnings.
+/// The old path-only return type was intentionally removed: a published file
+/// must not be reported as a retryable failure or silently lose warnings.
+#[deprecated(note = "use export_exclusive_detailed and inspect both warnings")]
 pub fn export_exclusive<R: std::io::Read>(
     reader: R,
     directory: &std::path::Path,
     name: &str,
     expected_size: u64,
     limit: u64,
-) -> std::io::Result<std::path::PathBuf> {
+) -> std::io::Result<ExportOutcome> {
     export_exclusive_detailed(reader, directory, name, expected_size, limit)
-        .map(|outcome| outcome.path)
 }
 
 /// Publish without treating a post-publication cleanup warning as a failed export.
@@ -336,6 +336,49 @@ mod tests {
         assert!(message.contains("PermissionDenied"));
         assert!(message.contains("reconciliation required"));
         assert!(!message.contains("private"));
+    }
+
+    #[test]
+    fn published_outcome_preserves_both_warnings() {
+        use std::io::ErrorKind;
+        for cleanup in [None, Some(ErrorKind::PermissionDenied)] {
+            for durability in [None, Some(ErrorKind::Unsupported)] {
+                let path = std::path::PathBuf::from("attachment-test");
+                let outcome = finish_export_with_durability(
+                    path.clone(),
+                    Ok(()),
+                    cleanup.map_or(Ok(()), |kind| Err(kind.into())),
+                    durability.map_or(Ok(()), |kind| Err(kind.into())),
+                )
+                .unwrap();
+                assert_eq!(outcome.path, path);
+                assert_eq!(outcome.cleanup_warning, cleanup);
+                assert_eq!(outcome.durability_warning, durability);
+            }
+        }
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn legacy_export_alias_returns_detailed_outcome() {
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-alias-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        create_private_dir(&dir);
+        let outcome = export_exclusive(&b"abc"[..], &dir, "alias.txt", 3, 3).unwrap();
+        assert_eq!(std::fs::read(&outcome.path).unwrap(), b"abc");
+        assert_eq!(outcome.cleanup_warning, None);
+        #[cfg(not(unix))]
+        assert_eq!(
+            outcome.durability_warning,
+            Some(std::io::ErrorKind::Unsupported)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
