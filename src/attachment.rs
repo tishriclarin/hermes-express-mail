@@ -289,6 +289,85 @@ pub fn recover_staging(directory: &std::path::Path) -> std::io::Result<StagingRe
     Ok(report)
 }
 
+/// Startup recovery was incomplete. Error details contain only error kinds,
+/// not attachment names or directory paths.
+impl std::fmt::Display for StagingRecovery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "attachment recovery incomplete ({} failures; durability {:?})",
+            self.failures.len(),
+            self.durability_warning
+        )
+    }
+}
+
+impl std::error::Error for StagingRecovery {}
+
+/// Fail-closed export gate for a single exclusively owned private directory.
+/// The application must hold exclusive ownership across the entire session
+/// (including startup), establish trusted ancestors, and enforce user consent
+/// and local authentication. This does not provide an OS directory lock or
+/// protection from path replacement. Do not use the low-level export functions
+/// alongside a session.
+pub struct AttachmentExportSession {
+    directory: std::path::PathBuf,
+    blocked: bool,
+}
+
+impl AttachmentExportSession {
+    /// Recover before permitting any exports. Unsupported platforms fail
+    /// before touching staging files, rather than accepting uncertain durability.
+    pub fn start(directory: std::path::PathBuf) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind};
+        if !cfg!(unix) {
+            return Err(ErrorKind::Unsupported.into());
+        }
+        if !directory.is_absolute() {
+            return Err(Error::new(ErrorKind::InvalidInput, "attachment directory"));
+        }
+        let report = recover_staging(&directory)?;
+        if !report.failures.is_empty() || report.durability_warning.is_some() {
+            return Err(Error::other(report));
+        }
+        Ok(Self {
+            directory,
+            blocked: false,
+        })
+    }
+
+    /// Once blocked, callers must stop workers and reconcile under exclusive
+    /// ownership before creating a new session. Never blindly retry publication.
+    pub fn is_blocked(&self) -> bool {
+        self.blocked
+    }
+
+    /// Serialize exports within this session and preserve the original result.
+    /// Block subsequent exports on any failure or post-publication warning.
+    /// Set the gate before invoking the reader so unwinding also leaves it blocked.
+    pub fn export<R: std::io::Read>(
+        &mut self,
+        reader: R,
+        name: &str,
+        expected_size: u64,
+        limit: u64,
+    ) -> std::io::Result<ExportOutcome> {
+        use std::io::{Error, ErrorKind};
+        if self.blocked {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "attachment reconciliation required",
+            ));
+        }
+        self.blocked = true;
+        let result = export_exclusive_detailed(reader, &self.directory, name, expected_size, limit);
+        if let Ok(outcome) = &result {
+            self.blocked = outcome.cleanup_warning.is_some() || outcome.durability_warning.is_some();
+        }
+        result
+    }
+}
+
 // Directory synchronization is not portable through std on non-Unix targets.
 #[cfg(unix)]
 fn sync_export_directory(directory: &std::path::Path) -> std::io::Result<()> {
@@ -394,6 +473,73 @@ mod tests {
         assert_eq!(again.removed, 0);
         assert!(again.failures.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_recovers_before_export_and_blocks_after_failure() {
+        use std::io::ErrorKind;
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-session-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        create_private_dir(&dir);
+        let staging = dir.join(".hermes-export-AAAAAAAAAAAAAAAAAAAAAA");
+        std::fs::write(&staging, b"orphan").unwrap();
+        let mut session = AttachmentExportSession::start(dir.clone()).unwrap();
+        assert!(!staging.exists());
+        let first = session.export(&b"abc"[..], "x", 3, 3).unwrap();
+        assert!(!session.is_blocked());
+        assert_eq!(std::fs::read(&first.path).unwrap(), b"abc");
+        assert!(session.export(&b"xyz"[..], "x", 3, 3).is_err());
+        assert!(session.is_blocked());
+        let denied = session.export(&b"xyz"[..], "y", 3, 3).unwrap_err();
+        assert_eq!(denied.kind(), ErrorKind::PermissionDenied);
+        assert!(!dir.join(safe_name("y")).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_rejects_unexpected_staging_type() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-session-link-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        create_private_dir(&dir);
+        let target = dir.join("target");
+        std::fs::write(&target, b"preserve").unwrap();
+        let staging = dir.join(".hermes-export-AAAAAAAAAAAAAAAAAAAAAA");
+        symlink(&target, &staging).unwrap();
+        let Err(error) = AttachmentExportSession::start(dir.clone()) else {
+            panic!("unexpected staging type must block startup");
+        };
+        let report = error
+            .get_ref()
+            .and_then(|detail| detail.downcast_ref::<StagingRecovery>())
+            .unwrap();
+        assert_eq!(report.failures, vec![std::io::ErrorKind::InvalidData]);
+        assert_eq!(std::fs::read(&target).unwrap(), b"preserve");
+        assert_eq!(std::fs::read_link(&staging).unwrap(), target);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn session_rejects_unsupported_directory_durability() {
+        let Err(error) = AttachmentExportSession::start("unused".into()) else {
+            panic!("unsupported platform must block startup");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
     }
 
     #[test]
