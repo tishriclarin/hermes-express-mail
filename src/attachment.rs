@@ -209,6 +209,86 @@ fn finish_export_with_durability(
     Ok(outcome)
 }
 
+/// Recover orphaned plaintext staging names after a crash.
+///
+/// Call only during startup, before any export workers, with exclusive
+/// ownership of a trusted private directory and its ancestors. Do not
+/// run against a user download directory or a directory shared with
+/// another process. This is not race-safe against directory replacement.
+/// Published attachment names are never removed.
+#[must_use = "inspect failures and durability_warning before allowing exports"]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct StagingRecovery {
+    pub removed: usize,
+    pub failures: Vec<std::io::ErrorKind>,
+    pub durability_warning: Option<std::io::ErrorKind>,
+}
+
+/// Match only canonical staging names generated from a 16-byte nonce.
+fn is_staging_name(name: &str) -> bool {
+    use base64::Engine;
+    let Some(encoded) = name.strip_prefix(".hermes-export-") else {
+        return false;
+    };
+    if encoded.len() != 22 {
+        return false;
+    }
+    let engine = &base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    match engine.decode(encoded) {
+        Ok(bytes) => bytes.len() == 16 && engine.encode(bytes) == encoded,
+        Err(_) => false,
+    }
+}
+
+/// Remove only canonical regular staging files, preserving published hard
+/// links. Unexpected file types are reported, never followed or removed.
+/// The caller must establish exclusive directory ownership as above.
+pub fn recover_staging(directory: &std::path::Path) -> std::io::Result<StagingRecovery> {
+    use std::io::{Error, ErrorKind};
+    let metadata = std::fs::symlink_metadata(directory)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(Error::new(ErrorKind::InvalidInput, "attachment directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "attachment directory",
+            ));
+        }
+    }
+    let mut report = StagingRecovery::default();
+    for entry in std::fs::read_dir(directory)? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                report.failures.push(error.kind());
+                continue;
+            }
+        };
+        if !entry.file_name().to_str().is_some_and(is_staging_name) {
+            continue;
+        }
+        match entry.file_type() {
+            Ok(kind) if kind.is_file() => match std::fs::remove_file(entry.path()) {
+                Ok(()) => report.removed += 1,
+                Err(error) if error.kind() == ErrorKind::NotFound => (),
+                Err(error) => report.failures.push(error.kind()),
+            },
+            Ok(_) => report.failures.push(ErrorKind::InvalidData),
+            Err(error) if error.kind() == ErrorKind::NotFound => (),
+            Err(error) => report.failures.push(error.kind()),
+        }
+    }
+    // Sync even if no names remain: a previous unlink may not be durable.
+    report.durability_warning = sync_export_directory(directory)
+        .err()
+        .map(|error| error.kind());
+    Ok(report)
+}
+
 // Directory synchronization is not portable through std on non-Unix targets.
 #[cfg(unix)]
 fn sync_export_directory(directory: &std::path::Path) -> std::io::Result<()> {
@@ -285,6 +365,48 @@ mod tests {
             builder.mode(0o700);
         }
         builder.create(path).unwrap();
+    }
+
+    #[test]
+    fn recovery_preserves_published_links_and_unrelated_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-recovery-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        create_private_dir(&dir);
+        let staging = dir.join(".hermes-export-AAAAAAAAAAAAAAAAAAAAAA");
+        let published = dir.join("attachment-report.txt");
+        let unrelated = dir.join(".hermes-export-not-a-nonce");
+        std::fs::write(&staging, b"published").unwrap();
+        std::fs::hard_link(&staging, &published).unwrap();
+        std::fs::write(&unrelated, b"unrelated").unwrap();
+        let report = recover_staging(&dir).unwrap();
+        assert_eq!(report.removed, 1);
+        assert!(report.failures.is_empty());
+        assert!(!staging.exists());
+        assert_eq!(std::fs::read(published).unwrap(), b"published");
+        assert_eq!(std::fs::read(unrelated).unwrap(), b"unrelated");
+        let again = recover_staging(&dir).unwrap();
+        assert_eq!(again.removed, 0);
+        assert!(again.failures.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recovery_rejects_noncanonical_names() {
+        assert!(is_staging_name(".hermes-export-AAAAAAAAAAAAAAAAAAAAAA"));
+        for name in [
+            ".hermes-export-AAAAAAAAAAAAAAAAAAAAAB",
+            ".hermes-export-AAAAAAAAAAAAAAAAAAAAAA=",
+            ".hermes-export-short",
+            "attachment-AAAAAAAAAAAAAAAAAAAAAA",
+        ] {
+            assert!(!is_staging_name(name));
+        }
     }
 
     #[test]
