@@ -304,36 +304,53 @@ impl std::fmt::Display for StagingRecovery {
 
 impl std::error::Error for StagingRecovery {}
 
-/// Fail-closed export gate for a single exclusively owned private directory.
-/// The application must hold exclusive ownership across the entire session
-/// (including startup), establish trusted ancestors, and enforce user consent
-/// and local authentication. This does not provide an OS directory lock or
-/// protection from path replacement. Do not use the low-level export functions
-/// alongside a session.
+/// Fail-closed export gate for a dedicated private directory.
+/// On Unix, hold an advisory lock on the directory throughout recovery and
+/// export. All cooperating workers must use this gate. Trusted ancestors,
+/// local filesystems, user consent and local authentication remain caller
+/// responsibilities. Path checks are not race-safe against hostile replacement.
+/// Do not use the low-level export functions alongside a session.
 pub struct AttachmentExportSession {
     directory: std::path::PathBuf,
+    #[cfg(unix)]
+    directory_lock: std::fs::File,
     blocked: bool,
 }
 
 impl AttachmentExportSession {
     /// Recover before permitting any exports. Unsupported platforms fail
     /// before touching staging files, rather than accepting uncertain durability.
+    #[cfg(unix)]
     pub fn start(directory: std::path::PathBuf) -> std::io::Result<Self> {
         use std::io::{Error, ErrorKind};
-        if !cfg!(unix) {
-            return Err(ErrorKind::Unsupported.into());
-        }
         if !directory.is_absolute() {
             return Err(Error::new(ErrorKind::InvalidInput, "attachment directory"));
         }
+        let initial = std::fs::symlink_metadata(&directory)?;
+        if !initial.is_dir() {
+            return Err(Error::new(ErrorKind::InvalidInput, "attachment directory"));
+        }
+        let directory_lock = std::fs::File::open(&directory)?;
+        validate_locked_directory(&directory, &directory_lock)?;
+        // Nonblocking: a second cooperating process must never recover
+        // another process's active plaintext staging files.
+        directory_lock.try_lock()?;
+        validate_locked_directory(&directory, &directory_lock)?;
         let report = recover_staging(&directory)?;
         if !report.failures.is_empty() || report.durability_warning.is_some() {
             return Err(Error::other(report));
         }
+        validate_locked_directory(&directory, &directory_lock)?;
         Ok(Self {
             directory,
+            directory_lock,
             blocked: false,
         })
+    }
+
+    #[cfg(not(unix))]
+    pub fn start(_: std::path::PathBuf) -> std::io::Result<Self> {
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 
     /// Once blocked, callers must stop workers and reconcile under exclusive
@@ -360,6 +377,8 @@ impl AttachmentExportSession {
             ));
         }
         self.blocked = true;
+        #[cfg(unix)]
+        validate_locked_directory(&self.directory, &self.directory_lock)?;
         let result = export_exclusive_detailed(reader, &self.directory, name, expected_size, limit);
         if let Ok(outcome) = &result {
             self.blocked =
@@ -367,6 +386,26 @@ impl AttachmentExportSession {
         }
         result
     }
+}
+
+// Detect stable path substitution and unsafe permissions before operations.
+// These checks cannot exclude replacement between path-based syscalls.
+#[cfg(unix)]
+fn validate_locked_directory(path: &std::path::Path, handle: &std::fs::File) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let current = std::fs::symlink_metadata(path)?;
+    let opened = handle.metadata()?;
+    if !current.is_dir()
+        || !opened.is_dir()
+        || current.dev() != opened.dev()
+        || current.ino() != opened.ino()
+        || current.permissions().mode() & 0o077 != 0
+    {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }
 
 // Directory synchronization is not portable through std on non-Unix targets.
@@ -502,6 +541,58 @@ mod tests {
         assert_eq!(denied.kind(), ErrorKind::PermissionDenied);
         assert!(!dir.join(safe_name("y")).exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_lock_prevents_competing_recovery() {
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-session-lock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        create_private_dir(&dir);
+        let session = AttachmentExportSession::start(dir.clone()).unwrap();
+        let staging = dir.join(".hermes-export-AAAAAAAAAAAAAAAAAAAAAA");
+        std::fs::write(&staging, b"active").unwrap();
+        let Err(error) = AttachmentExportSession::start(dir.clone()) else {
+            panic!("competing recovery must not acquire the directory lock");
+        };
+        assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(std::fs::read(&staging).unwrap(), b"active");
+        drop(session);
+        let next = AttachmentExportSession::start(dir.clone()).unwrap();
+        assert!(!staging.exists());
+        drop(next);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn session_blocks_export_after_directory_replacement() {
+        let dir = std::env::temp_dir().join(format!(
+            "hermes-session-replace-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        create_private_dir(&dir);
+        let mut session = AttachmentExportSession::start(dir.clone()).unwrap();
+        let moved = dir.with_extension("original");
+        std::fs::rename(&dir, &moved).unwrap();
+        create_private_dir(&dir);
+        let error = session.export(&b"x"[..], "test", 1, 1).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(session.is_blocked());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        drop(session);
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(moved).unwrap();
     }
 
     #[cfg(unix)]
