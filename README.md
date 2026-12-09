@@ -68,3 +68,8 @@ A [VSS-IT](https://www.visualsec.solutions/) product. Hermes Express Mail is a s
 ## License
 
 License selection is pending. Public repository visibility does not itself grant an open-source license.
+
+
+## Server development
+
+The [HEMS repository](https://github.com/tishriclarin/hems) is now a verified Stalwart fork. See the [public development page](https://tishriclarin.github.io/hems/) for status. Independent audit and integration remain pending.
