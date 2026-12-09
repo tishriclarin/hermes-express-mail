@@ -15,3 +15,5 @@ Living checklist; IDs refer to [master plan](plans.md) and [agent plan](ai-plans
 - [ ] H07 — Record test evidence, security review and release approvals; do not mark release ready while any gate is unresolved.
 
 Evidence as of 2026-12-09: four push workflows passed at ee138d5. All four push workflows passed at 9d4a416; fail-closed session at 4048529 passed three of four workflows; Rust core formatting failure corrected at a26c716. Advisory lock revision 06ebe64 awaits CI and actual startup integration. Public OX documentation review is not a live compatibility test.
+
+2026-12-09 — H10/A08: Rust core CI passed on formatting-only fix a26c716 (run 48253520677). Lock revision 06ebe64 storage regression passed (48253673022); Rust core run 48253673192 failed at rustfmt signature layout only, skipping Clippy and unit tests. Applied exact runner correction in 585121d4111cb4b74246c217d8af3636e5d21c26; new CI pending.
