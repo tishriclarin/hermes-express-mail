@@ -36,6 +36,21 @@ pub fn commit_page<M, S: SyncStore<M>>(
     expected: Option<&str>,
     page: &ChangePage<M>,
 ) -> Result<(), SyncError<S::Error>> {
+    validate_page(account, expected, page)?;
+    if !store
+        .apply_page(account, expected, page)
+        .map_err(SyncError::Store)?
+    {
+        return Err(SyncError::Conflict);
+    }
+    Ok(())
+}
+
+fn validate_page<M, E>(
+    account: &str,
+    expected: Option<&str>,
+    page: &ChangePage<M>,
+) -> Result<(), SyncError<E>> {
     if account.trim().is_empty() {
         return Err(SyncError::InvalidAccount);
     }
@@ -50,13 +65,110 @@ pub fn commit_page<M, S: SyncStore<M>>(
     {
         return Err(SyncError::InvalidCursor);
     }
-    if !store
-        .apply_page(account, expected, page)
-        .map_err(SyncError::Store)?
-    {
-        return Err(SyncError::Conflict);
-    }
     Ok(())
+}
+
+/// Bound a single synchronization pass; durable checkpoints permit resumption.
+pub const MAX_PASS_PAGES: usize = 128;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassProgress {
+    More,
+    Complete,
+    BudgetExhausted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PassError<E> {
+    Closed,
+    CursorCycle,
+    NonprogressingTerminal,
+    Commit(SyncError<E>),
+}
+
+/// Account-bound, bounded pagination coordinator. No provider I/O occurs here.
+/// Start with a checkpoint read from the durable account store. After any
+/// error, discard this pass and reload the durable checkpoint before retrying.
+/// No Debug implementation: account identifiers and cursors are sensitive.
+pub struct SyncPass {
+    account: String,
+    cursor: Option<String>,
+    seen: std::collections::HashSet<[u8; 32]>,
+    remaining: usize,
+    closed: bool,
+}
+
+fn cursor_digest(cursor: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(cursor.as_bytes()).into()
+}
+
+impl SyncPass {
+    pub fn new(
+        account: &str,
+        expected: Option<&str>,
+    ) -> Result<Self, SyncError<std::convert::Infallible>> {
+        if account.trim().is_empty() || account.len() > 1024 {
+            return Err(SyncError::InvalidAccount);
+        }
+        if expected.is_some_and(|cursor| cursor.is_empty() || cursor.len() > 16_384) {
+            return Err(SyncError::InvalidCursor);
+        }
+        let mut seen = std::collections::HashSet::new();
+        if let Some(cursor) = expected {
+            seen.insert(cursor_digest(cursor));
+        }
+        Ok(Self {
+            account: account.into(),
+            cursor: expected.map(str::to_owned),
+            seen,
+            remaining: MAX_PASS_PAGES,
+            closed: false,
+        })
+    }
+
+    /// Opaque checkpoint for the next provider request; never log it.
+    /// After an error this is only the last confirmed checkpoint, not proof
+    /// that an ambiguous storage operation failed to commit.
+    pub fn cursor(&self) -> Option<&str> {
+        self.cursor.as_deref()
+    }
+
+    /// Commit against the account and checkpoint bound at construction.
+    /// Stop on cycles, conflicts, errors, final page, or budget exhaustion.
+    /// A terminal unchanged cursor is accepted only for an empty page.
+    pub fn commit_next<M, S: SyncStore<M>>(
+        &mut self,
+        store: &mut S,
+        page: &ChangePage<M>,
+    ) -> Result<PassProgress, PassError<S::Error>> {
+        if self.closed {
+            return Err(PassError::Closed);
+        }
+        // Fail closed on errors and unwinding through the storage adapter.
+        self.closed = true;
+        validate_page(&self.account, self.cursor(), page).map_err(PassError::Commit)?;
+        let unchanged = self.cursor() == Some(page.next_cursor.as_str());
+        let digest = cursor_digest(&page.next_cursor);
+        if unchanged && !page.changes.is_empty() {
+            return Err(PassError::NonprogressingTerminal);
+        }
+        if !unchanged && self.seen.contains(&digest) {
+            return Err(PassError::CursorCycle);
+        }
+        commit_page(store, &self.account, self.cursor(), page).map_err(PassError::Commit)?;
+        self.seen.insert(digest);
+        self.cursor = Some(page.next_cursor.clone());
+        self.remaining -= 1;
+        if !page.has_more {
+            return Ok(PassProgress::Complete);
+        }
+        if self.remaining == 0 {
+            return Ok(PassProgress::BudgetExhausted);
+        }
+        self.closed = false;
+        Ok(PassProgress::More)
+    }
 }
 
 #[cfg(test)]
@@ -151,5 +263,110 @@ mod tests {
         );
         store.conflict = false;
         assert_eq!(commit_page(&mut store, "account", None, &page()), Ok(()));
+    }
+
+    #[test]
+    fn pass_rejects_cursor_cycles_before_storage() {
+        let mut store = Store::default();
+        let mut pass = SyncPass::new("account", Some("first")).unwrap();
+        let mut candidate = page();
+        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::More));
+        candidate.next_cursor = "first".into();
+        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::CursorCycle));
+        assert_eq!(pass.cursor(), Some("next"));
+        assert_eq!(store.calls, 1);
+        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::Closed));
+    }
+
+    #[test]
+    fn pass_closes_after_storage_failure_without_advancing() {
+        let mut store = Store {
+            fail: true,
+            ..Store::default()
+        };
+        let mut pass = SyncPass::new("account", Some("first")).unwrap();
+        assert_eq!(
+            pass.commit_next(&mut store, &page()),
+            Err(PassError::Commit(SyncError::Store(())))
+        );
+        assert_eq!(pass.cursor(), Some("first"));
+        store.fail = false;
+        assert_eq!(pass.commit_next(&mut store, &page()), Err(PassError::Closed));
+        assert_eq!(store.calls, 1);
+    }
+
+    #[test]
+    fn pass_budget_preserves_checkpoint_and_is_not_completion() {
+        let mut store = Store::default();
+        let mut pass = SyncPass::new("account", None).unwrap();
+        let mut candidate = page();
+        for index in 0..MAX_PASS_PAGES {
+            candidate.next_cursor = format!("cursor-{index}");
+            let expected = if index + 1 == MAX_PASS_PAGES {
+                PassProgress::BudgetExhausted
+            } else {
+                PassProgress::More
+            };
+            assert_eq!(pass.commit_next(&mut store, &candidate), Ok(expected));
+        }
+        assert_eq!(pass.cursor(), Some(candidate.next_cursor.as_str()));
+        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::Closed));
+        assert_eq!(store.calls, MAX_PASS_PAGES);
+    }
+
+    #[test]
+    fn pass_terminal_unchanged_cursor_requires_empty_page() {
+        let mut store = Store::default();
+        let mut candidate = page();
+        candidate.has_more = false;
+        let mut pass = SyncPass::new("account", Some("next")).unwrap();
+        assert_eq!(
+            pass.commit_next(&mut store, &candidate),
+            Err(PassError::NonprogressingTerminal)
+        );
+        assert_eq!(store.calls, 0);
+        candidate.changes.clear();
+        let mut pass = SyncPass::new("account", Some("next")).unwrap();
+        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::Complete));
+        assert_eq!(pass.commit_next(&mut store, &candidate), Err(PassError::Closed));
+        assert_eq!(store.calls, 1);
+    }
+
+    #[test]
+    fn pass_binds_account_and_expected_checkpoint() {
+        #[derive(Default)]
+        struct BoundStore {
+            cursor: Option<String>,
+        }
+        impl SyncStore<u8> for BoundStore {
+            type Error = ();
+            fn apply_page(
+                &mut self,
+                account: &str,
+                expected: Option<&str>,
+                page: &ChangePage<u8>,
+            ) -> Result<bool, ()> {
+                assert_eq!(account, "isolated-account");
+                if self.cursor.as_deref() != expected {
+                    return Ok(false);
+                }
+                self.cursor = Some(page.next_cursor.clone());
+                Ok(true)
+            }
+        }
+        let mut store = BoundStore::default();
+        let mut pass = SyncPass::new("isolated-account", None).unwrap();
+        let mut candidate = page();
+        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::More));
+        candidate.next_cursor = "final".into();
+        candidate.has_more = false;
+        assert_eq!(pass.commit_next(&mut store, &candidate), Ok(PassProgress::Complete));
+        assert_eq!(store.cursor.as_deref(), Some("final"));
+        let mut stale = SyncPass::new("isolated-account", None).unwrap();
+        assert_eq!(
+            stale.commit_next(&mut store, &candidate),
+            Err(PassError::Commit(SyncError::Conflict))
+        );
+        assert_eq!(stale.cursor(), None);
     }
 }
